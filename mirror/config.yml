@@ -6,7 +6,7 @@ source:
   owner: HengXin666              # 要备份的 GitHub 用户名或组织名
   token_env: MIRROR_GITHUB_TOKEN # 工作流里没配时自动用 HYGIENE_TOKEN
   include_private: true          # 私有仓库也同步
-  include_forks: false           # fork 来的仓库不同步
+  include_forks: true            # fork 来的仓库也同步
   include_archived: true         # 已归档仓库照样备份
   include: []                    # 只同步匹配的仓库 (glob, 不分大小写), 留空表示全部
   exclude: []                    # 例: ["*-playground", "tmp-*"]
