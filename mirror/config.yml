@@ -17,8 +17,10 @@ policy:
   create_missing: true   # 目标平台没有这个仓库就新建
   prune: false           # true = 源上删掉的分支/标签在目标上也删除
   concurrency: 4         # 同时处理几个仓库; 每个仓库同时推往所有平台, 推完即删本地副本
-  max_retries: 3         # 网络等临时失败的重试次数
-  git_timeout: 1800      # 单次 git 拉取/推送的超时秒数
+  max_retries: 3         # 网络等临时失败的重试次数 (超时不重试, 改为分段推送)
+  git_timeout: 3600      # 单条 git 命令最长秒数 (分段推送时是每一段)
+  stall_timeout: 900     # git 连续这么多秒没有进度输出就判定卡死, 连子进程一起杀掉
+  push_step_mb: 200      # 源仓库超过这个大小就按历史分段推送, 每段约这么大; 推上去的段永久保留, 下次接着推
 
 # 每次运行后发一封同步邮件: 配置了哪些仓库、今天同步了哪些、失败情况、各平台的链接.
 # 复用 emall 的 SMTP_* secrets; 想发到别的邮箱就加 secret MIRROR_MAIL_TO (多个用逗号分隔), 它优先于 SMTP_TO.
@@ -38,9 +40,10 @@ targets:
     provider: gitee
     owner: Heng_Xin_666          # Gitee 个人空间地址 (https://gitee.com/Heng_Xin_666)
     token_env: GITEE_TOKEN
-    # Gitee 不允许以 . 开头的仓库名, 按需排除或改名:
-    # exclude: [".github"]
-    # rename: { ".github": "dot-github" }
+    # Gitee 免费版单仓库上限 500 MB, 超过的仓库直接跳过并在邮件里提醒 (不再推 30 分钟后失败); 开了会员就调大, 0 = 不限
+    max_repo_mb: 500
+    # 平台不接受的名字 (如 __HX-Data__ 开头结尾的 _ . -) 会自动改成 HX-Data; 想用别的名字就写 rename:
+    # rename: { "__HX-Data__": "HX-Data-backup" }
 
   - name: codeberg
     provider: codeberg

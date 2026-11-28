@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from html import escape
 
 from mirror.config import Config, TargetConfig
@@ -69,6 +70,12 @@ class Email:
     text: str
 
 
+@dataclass(frozen=True)
+class SendReply:
+    status: str
+    refused: dict[str, str]
+
+
 def _flag(raw: str, default: bool) -> bool:
     if not raw:
         return default
@@ -98,11 +105,16 @@ def load_mail_config(env: Mapping[str, str], mail_to_env: str = "MIRROR_MAIL_TO"
     )
 
 
+def notable_skip(item: Outcome) -> bool:
+    """A skip the owner should hear about (size cap, out of time), unlike one their own include / exclude asked for."""
+    return bool(item.skipped) and "include / exclude" not in item.skipped
+
+
 def should_send(mode: str, report: RunReport) -> bool:
     if mode == "never":
         return False
     if mode == "failure":
-        return report.failed or any(item.warnings for item in report.outcomes)
+        return report.failed or any(item.warnings or notable_skip(item) for item in report.outcomes)
     return True
 
 
@@ -247,7 +259,7 @@ def render_email(config: Config, report: RunReport, run_url: str = "", now: date
     repos = report.repos or [SourceRepo(name, private=items[0].private) for name, items in sorted(by_repo.items())]
     changed = [repo for repo in repos if any(item.changed for item in by_repo.get(repo.name, []))]
     failed = [item for item in report.outcomes if item.error]
-    warned = [item for item in report.outcomes if item.warnings and not item.error]
+    warned = [item for item in report.outcomes if (item.warnings or notable_skip(item)) and not item.error]
     kind, verdict = _overall(report)
     source_url = f"{config.source.base_url}/{config.source.owner}"
     dry = " (试跑, 未写入)" if report.dry_run else ""
@@ -275,7 +287,7 @@ def render_email(config: Config, report: RunReport, run_url: str = "", now: date
         for item in failed + warned:
             target = targets.get(item.target)
             where = _link(repo_url(target, item.target_repo), item.target, muted=True) if target else escape(item.target)
-            detail = (item.error or "; ".join(item.warnings))[:300]
+            detail = (item.error or "; ".join(item.warnings) or item.skipped)[:300]
             rows.append(
                 (
                     f'{_dot("failed" if item.error else "warning")}{escape(item.repo)}'
@@ -376,7 +388,7 @@ def render_email(config: Config, report: RunReport, run_url: str = "", now: date
         lines += ["", f"错误: {report.source_error}"]
     if failed or warned:
         lines += ["", "失败与提醒:"]
-        lines += [f"- {item.repo} @ {item.target}: {item.error or '; '.join(item.warnings)}" for item in failed + warned]
+        lines += [f"- {item.repo} @ {item.target}: {item.error or '; '.join(item.warnings) or item.skipped}" for item in failed + warned]
     lines += ["", f"今日有更新 ({len(changed)}):"]
     for repo in changed:
         links = [repo_url(targets[i.target], i.target_repo) for i in by_repo.get(repo.name, []) if i.target in targets and not i.skipped]
@@ -393,11 +405,19 @@ def send_email(
     mail: MailConfig,
     email: Email,
     smtp_factory: Callable[..., smtplib.SMTP] | None = None,
-) -> None:
+) -> SendReply:
+    """
+    Send with the headers receiving servers check (Date, Message-ID, a named From); without them QQ / Gmail / Outlook
+    may accept the message over SMTP and then drop it or file it as spam
+    """
     message = EmailMessage()
+    name, address = parseaddr(mail.mail_from)
+    domain = (address or mail.username).rpartition("@")[2] or None
     message["Subject"] = email.subject
-    message["From"] = mail.mail_from
+    message["From"] = formataddr((name or "HX 镜像同步", address or mail.mail_from))
     message["To"] = ", ".join(mail.mail_to)
+    message["Date"] = formatdate(localtime=False)
+    message["Message-ID"] = make_msgid("hx-mirror", domain=domain)
     message.set_content(email.text)
     message.add_alternative(email.html, subtype="html")
     factory = smtp_factory or (smtplib.SMTP_SSL if mail.use_ssl else smtplib.SMTP)
@@ -405,4 +425,9 @@ def send_email(
         if mail.starttls and not mail.use_ssl:
             smtp.starttls()
         smtp.login(mail.username, mail.password)
-        smtp.send_message(message)
+        refused = smtp.send_message(message) or {}
+        try:
+            status = str(smtp.noop()[0])
+        except (smtplib.SMTPException, AttributeError, TypeError, IndexError):
+            status = "250"
+    return SendReply(status=status[:120], refused={key: str(value[0]) for key, value in refused.items()})

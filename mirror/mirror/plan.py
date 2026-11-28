@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
@@ -17,6 +19,7 @@ class SourceRepo:
     empty: bool = False
     description: str = ""
     default_branch: str = ""
+    size_kb: int = 0
 
 
 @dataclass(frozen=True)
@@ -61,8 +64,28 @@ def source_skip_reason(repo: SourceRepo, source: SourceConfig, repo_limit: tuple
     return ""
 
 
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_EDGE = "._-"
+
+
+def safe_repo_name(name: str, provider: str) -> str:
+    """
+    Turn a GitHub repository name into one every target accepts: GitLab, Gitee and CNB reject names that start or end
+    with "." "_" "-" (such as __HX-Data__) or carry other characters; GitLab also rejects a trailing .git / .atom
+    """
+    cleaned = _UNSAFE.sub("-", name).strip(_EDGE)
+    if provider == "gitlab":
+        while cleaned.lower().endswith((".git", ".atom")):
+            cleaned = cleaned.rsplit(".", 1)[0].strip(_EDGE)
+    if len(cleaned) < 2:
+        cleaned = "repo-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]
+    return cleaned
+
+
 def target_name(repo: SourceRepo, target: TargetConfig) -> str:
-    return target.rename.get(repo.name, repo.name)
+    if repo.name in target.rename:
+        return target.rename[repo.name]
+    return safe_repo_name(repo.name, target.provider)
 
 
 def desired_private(repo: SourceRepo, visibility: str) -> bool:

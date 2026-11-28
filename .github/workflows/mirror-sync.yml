@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      mail_test:
+        description: "只发一封测试邮件检查 SMTP 配置, 不同步"
+        required: false
+        type: boolean
+        default: false
   schedule:
     - cron: "0 18 * * *" # 每天 02:00 (北京时间)
 
@@ -40,6 +45,8 @@ jobs:
           python-version: "3.12"
 
       - name: 同步
+        # 同步程序自己在 320 分钟时收尾 (--time-budget), 这里再留一道保险, 保证后面的报告步骤有时间跑
+        timeout-minutes: 345
         env:
           MIRROR_GITHUB_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN || secrets.HYGIENE_TOKEN }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
@@ -57,7 +64,12 @@ jobs:
           MIRROR_MAIL_TO: ${{ secrets.MIRROR_MAIL_TO }}
           REPO_LIMIT: ${{ inputs.repo_limit }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          MAIL_TEST: ${{ inputs.mail_test && '1' || '' }}
         run: |
+          if [ -n "$MAIL_TEST" ]; then
+            PYTHONPATH=mirror uv run --project mirror python -m mirror mail-test --config mirror/config.yml
+            exit $?
+          fi
           if [ -z "$MIRROR_GITHUB_TOKEN" ]; then
             echo "缺少 Actions secret MIRROR_GITHUB_TOKEN (或 HYGIENE_TOKEN). 需要一个能读取全部仓库的 classic PAT, 权限勾选 repo."
             exit 1
@@ -67,6 +79,7 @@ jobs:
             --cache "$RUNNER_TEMP/mirror-cache" \
             --output mirror/output \
             --repo-limit "$REPO_LIMIT" \
+            --time-budget 320 \
             $DRY_RUN
 
       - name: 保存同步报告

@@ -2,21 +2,38 @@
 
 from __future__ import annotations
 
+import os
 import smtplib
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mirror.__main__ import notify
+from mirror.__main__ import notify, send_test_mail
 from mirror.config import TargetConfig, parse_config
-from mirror.git_ops import GitError, count_updated_refs
+from mirror.git_ops import Git, GitError, GitTimeout, count_updated_refs
 from mirror.http_client import HttpError
 from mirror.notify import load_mail_config, render_email, should_send
-from mirror.plan import RemoteRepo, SourceRepo, plan_repo, source_skip_reason
+from mirror.plan import (
+    RemoteRepo,
+    SourceRepo,
+    plan_repo,
+    safe_repo_name,
+    source_skip_reason,
+    target_name,
+)
 from mirror.report import mask_report, render_markdown, write_reports
-from mirror.run import Outcome, RunReport, prepare_targets, retry, run
+from mirror.run import (
+    OUT_OF_TIME,
+    Outcome,
+    RunReport,
+    prepare_targets,
+    retry,
+    run,
+    sync_repo,
+)
 from mirror.targets import CnbTarget, GiteeTarget, GitLabTarget
 
 BASE = {
@@ -64,6 +81,7 @@ class FakeTarget:
         self.can_change = can_change
         self.created: list[tuple[str, bool]] = []
         self.changed: list[tuple[str, bool]] = []
+        self.events: list[str] = []
 
     def prepare(self) -> None:
         return None
@@ -78,10 +96,12 @@ class FakeTarget:
     def set_private(self, name: str, private: bool) -> bool:
         if self.can_change:
             self.changed.append((name, private))
+            self.events.append("visibility")
+            self.repos[name] = RemoteRepo(name=name, private=private)
         return self.can_change
 
     def before_push(self, name: str) -> None:
-        return None
+        self.events.append("push")
 
     def set_default_branch(self, name: str, branch: str) -> bool:
         return True
@@ -154,6 +174,25 @@ class PlanTest(unittest.TestCase):
         self.assertIn("fork", source_skip_reason(SourceRepo("a", private=False, fork=True), source, ()))
         self.assertEqual(source_skip_reason(SourceRepo("a", private=True, archived=True), source, ()), "")
         self.assertIn("repo_limit", source_skip_reason(SourceRepo("a", private=False), source, ("b",)))
+
+
+class NamingTest(unittest.TestCase):
+    def test_names_platforms_reject_are_cleaned(self) -> None:
+        for provider in ("gitee", "gitlab", "cnb"):
+            self.assertEqual(safe_repo_name("__HX-Data__", provider), "HX-Data")
+        self.assertEqual(safe_repo_name("HX-Workflows", "gitee"), "HX-Workflows")
+        self.assertEqual(safe_repo_name(".github", "gitee"), "github")
+        self.assertEqual(safe_repo_name("tool.git", "gitlab"), "tool")
+        self.assertTrue(safe_repo_name("__", "gitee").startswith("repo-"))
+
+    def test_rename_wins_and_conflicts_fail_both(self) -> None:
+        cfg = parse_config({**BASE, "targets": [{"provider": "gitee", "owner": "a", "token_env": "A", "rename": {"__x__": "dx"}}]})
+        self.assertEqual(target_name(SourceRepo("__x__", private=True), cfg.targets[0]), "dx")
+        target = FakeTarget()
+        source = FakeSource([SourceRepo("_dup", private=False), SourceRepo("dup", private=False)])
+        report = run(config(), source, targets=[target], dry_run=True, cache=Path(tempfile.mkdtemp()))  # type: ignore[arg-type]
+        self.assertEqual(sorted(item.repo for item in report.outcomes if "rename" in item.error), ["_dup", "dup"])
+        self.assertEqual(target.created, [])
 
 
 class TargetAdapterTest(unittest.TestCase):
@@ -271,6 +310,88 @@ class RunTest(unittest.TestCase):
         self.assertTrue(report.outcomes[0].error)
         self.assertNotIn("secret-token", report.outcomes[0].error)
 
+    def test_repo_over_platform_cap_is_skipped_not_pushed(self) -> None:
+        cfg = parse_config({**BASE, "targets": [{"provider": "gitee", "owner": "a", "token_env": "A"}]})
+        self.assertEqual(cfg.targets[0].max_repo_mb, 500)
+        target = FakeTarget()
+        target.config = cfg.targets[0]
+        source = FakeSource([SourceRepo("huge", private=False, size_kb=4 * 1024 * 1024)])
+        report = run(cfg, source, targets=[target], dry_run=True, cache=self.root / "cache")  # type: ignore[arg-type]
+        self.assertIn("500 MB", report.outcomes[0].skipped)
+        self.assertFalse(report.failed)
+        self.assertEqual(target.created, [])
+
+    def test_turning_public_waits_until_content_is_pushed(self) -> None:
+        work = self.make_source()
+        remote = self.root / "target.git"
+        git("init", "-q", "--bare", str(remote), cwd=self.root)
+        target = FakeTarget(existing={"repo": RemoteRepo("repo", private=True)}, push_url=str(remote))
+        source = FakeSource([SourceRepo("repo", private=False)], url=str(work))
+        report = run(config(), source, targets=[target], cache=self.root / "cache")  # type: ignore[arg-type]
+        self.assertEqual(target.events, ["push", "visibility"])
+        self.assertIn("可见性改为公开", report.outcomes[0].actions)
+
+    def test_out_of_time_skips_without_touching_targets(self) -> None:
+        target = FakeTarget()
+        cfg = config()
+        git_runner = Git(deadline=time.monotonic() - 1)
+        try:
+            outcomes = sync_repo(SourceRepo("repo", private=False), FakeSource([]), [target], cfg, git_runner, self.root, False)  # type: ignore[arg-type]
+        finally:
+            git_runner.close()
+        self.assertEqual(outcomes[0].skipped, OUT_OF_TIME)
+        self.assertEqual(target.created, [])
+
+    def test_large_repo_is_pushed_in_slices_and_resumes(self) -> None:
+        """
+        A target already holding part of the history only receives the rest, slice by slice
+        .agents/notes/implemented/feature/2026-11-29-mirror-large-push.md
+        """
+        work = self.root / "big"
+        work.mkdir()
+        git("init", "-q", "-b", "main", cwd=work)
+        for index in range(6):
+            (work / f"blob{index}.bin").write_bytes(os.urandom(1024 * 1024))
+            git("add", ".", cwd=work)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", f"c{index}", cwd=work)
+        mirror = self.root / "mirror.git"
+        remote = self.root / "remote.git"
+        git("init", "-q", "--bare", str(remote), cwd=self.root)
+        runner = Git()
+        try:
+            runner.fetch_mirror(mirror, str(work), None)
+            commits = git("rev-list", "--reverse", "main", cwd=work).split()
+            git("push", "-q", str(remote), f"{commits[1]}:refs/heads/main", cwd=mirror)
+            changed, slices = runner.push_in_steps(mirror, str(remote), None, False, 1)
+        finally:
+            runner.close()
+        self.assertGreaterEqual(slices, 2)
+        self.assertLess(slices, 6)  # the two commits already there were not pushed again
+        self.assertEqual(changed, 1)
+        self.assertEqual(git("rev-parse", "main", cwd=remote).strip(), commits[-1])
+
+    def test_stalled_git_is_killed_with_its_children(self) -> None:
+        runner = Git(timeout=60, stall_timeout=1)
+        runner._stall = 1  # type: ignore[attr-defined]
+        started = time.monotonic()
+        try:
+            with self.assertRaises(GitTimeout):
+                runner._run(["-c", "alias.wait=!sleep 30", "wait"], self.root, None)  # type: ignore[attr-defined]
+        finally:
+            runner.close()
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_timeouts_are_not_retried(self) -> None:
+        calls: list[int] = []
+
+        def slow() -> None:
+            calls.append(1)
+            raise GitTimeout("git push 超过 1800 秒")
+
+        with self.assertRaises(GitTimeout):
+            retry(slow, 3)
+        self.assertEqual(len(calls), 1)
+
     def test_missing_token_skips_target_without_failing(self) -> None:
         report = RunReport(dry_run=False)
         ready = prepare_targets(config(), {}, report)  # type: ignore[arg-type]
@@ -295,6 +416,16 @@ class ReportTest(unittest.TestCase):
         self.assertIn("open", text)
         self.assertIn("secret-repo", render_markdown(report))
         self.assertEqual(mask_report(RunReport(dry_run=True)).outcomes, [])
+
+    def test_summary_is_a_tree_per_platform(self) -> None:
+        report = email_report()
+        markdown = render_markdown(report, {"gitlab": "loli715548", "gitee": "Heng_Xin_666"})
+        self.assertIn("| **gitlab** | loli715548 | 2 | 1 | 1 | 0 |", markdown)
+        self.assertIn("```text\nloli715548/", markdown)
+        self.assertIn("├── ❌ broken", markdown)
+        self.assertIn("🆕 secret-repo", markdown)
+        self.assertIn("<details open><summary><b>gitlab</b>", markdown)
+        self.assertIn("### ❌ 失败", markdown)
 
 
 MAIL_ENV = {"SMTP_HOST": "smtp.example.test", "SMTP_USERNAME": "bot@example.test", "SMTP_PASSWORD": "pw", "SMTP_TO": "me@example.test"}
@@ -347,8 +478,9 @@ class FakeSmtp:
         if FakeSmtp.fail:
             raise smtplib.SMTPAuthenticationError(535, b"bad")
 
-    def send_message(self, message: object) -> None:
+    def send_message(self, message: object) -> dict[str, object]:
         FakeSmtp.sent.append(message)
+        return {}
 
 
 class EmailTest(unittest.TestCase):
@@ -398,6 +530,12 @@ class EmailTest(unittest.TestCase):
         self.assertEqual(len(FakeSmtp.sent), 1)
         self.assertFalse(notify(cfg, email_report(), {}, FakeSmtp))  # type: ignore[arg-type]
         self.assertEqual(len(FakeSmtp.sent), 1)
+        message = FakeSmtp.sent[0]
+        self.assertTrue(message["Message-ID"].endswith("@example.test>"))  # type: ignore[index]
+        self.assertTrue(message["Date"])  # type: ignore[index]
+        self.assertIn("HX", message["From"])  # type: ignore[index]
+        self.assertEqual(send_test_mail(cfg, MAIL_ENV, FakeSmtp), 0)  # type: ignore[arg-type]
+        self.assertEqual(send_test_mail(cfg, {}, FakeSmtp), 1)  # type: ignore[arg-type]
         FakeSmtp.fail = True
         self.assertTrue(notify(cfg, email_report(), MAIL_ENV, FakeSmtp))  # type: ignore[arg-type]
 

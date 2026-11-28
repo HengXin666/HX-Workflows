@@ -19,6 +19,8 @@ DEFAULT_URLS: dict[str, tuple[str, str]] = {
     "codeberg": ("https://codeberg.org", "https://codeberg.org/api/v1"),
     "cnb": ("https://cnb.cool", "https://api.cnb.cool"),
 }
+# Free-plan repository size caps a push can never get past; 0 = no known cap. Gitee: help.gitee.com/account/usage-quota
+DEFAULT_MAX_REPO_MB = {"gitee": 500}
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class TargetConfig:
     include: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     rename: dict[str, str] = field(default_factory=dict)
+    max_repo_mb: int = 0
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,8 @@ class Policy:
     concurrency: int = 2
     max_retries: int = 3
     git_timeout: int = 1800
+    stall_timeout: int = 900
+    push_step_mb: int = 200
 
 
 @dataclass(frozen=True)
@@ -170,6 +175,7 @@ def _target(raw: object, index: int) -> TargetConfig:
         include=_words(raw, "include"),
         exclude=_words(raw, "exclude"),
         rename=_rename(raw),
+        max_repo_mb=_int(raw, "max_repo_mb", DEFAULT_MAX_REPO_MB.get(provider, 0), 0),
     )
 
 
@@ -199,6 +205,8 @@ def parse_config(data: object) -> Config:
         concurrency=_int(policy_raw, "concurrency", 2, 1),
         max_retries=_int(policy_raw, "max_retries", 3, 0),
         git_timeout=_int(policy_raw, "git_timeout", 1800, 60),
+        stall_timeout=_int(policy_raw, "stall_timeout", 900, 60),
+        push_step_mb=_int(policy_raw, "push_step_mb", 200, 10),
     )
     targets_raw = root.get("targets") or []
     if not isinstance(targets_raw, list) or not targets_raw:

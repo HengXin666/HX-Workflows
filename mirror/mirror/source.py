@@ -29,6 +29,7 @@ def _repo(item: dict[str, Any]) -> SourceRepo:
         empty=int(item.get("size") or 0) == 0,
         description=str(item.get("description") or ""),
         default_branch=str(item.get("default_branch") or ""),
+        size_kb=int(item.get("size") or 0),
     )
 
 

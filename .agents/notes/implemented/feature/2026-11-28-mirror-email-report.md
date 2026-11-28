@@ -19,6 +19,10 @@ Decision-ID: mirror-email-report
 
 "今日同步" 的判定来自 `git push --porcelain`: 只有新增、更新、强制更新或删除的引用计数, `=` (已是最新) 不算; 新建仓库、改可见性、改默认分支也算有变化
 
+发信带上 `Date`、`Message-ID` (发件域名) 和有显示名的 `From`: Python 的 `EmailMessage` 默认不带, QQ / Gmail / Outlook 可能在 SMTP 层收下后丢弃或进垃圾箱, 2026-11-28 的运行日志写着已发送, 用户却没收到. 日志打印服务器回复和被拒收的个数 (不打印地址); 工作流的 `mail_test` 开关只发一封测试邮件, 几十秒就能验证配置, 不用等一次完整同步
+
+Actions Summary 也按平台展示: 先是每个平台一行的统计表 (完成、有更新、失败、跳过), 再列失败, 最后每个平台一个可折叠的文件夹树 (有失败的默认展开), 子项是目标仓库名、状态图标和说明; 树放在文本代码块里并按显示宽度对齐中文. Summary 里私有仓库名仍是哈希. 平台容量上限和时间用完导致的跳过也进邮件的「失败与提醒」
+
 复用 emall 的 `SMTP_*` secrets, 新增可选的 `MIRROR_MAIL_TO` 覆盖收件人; `notify.email` 支持 always / failure / never. 没配 SMTP 只跳过; 配了但发送失败让工作流退出 1. 样式取 HX-UI 2 (`next/src/styles/theme.css`) 的 `.dark` 暗色令牌, 换成十六进制并内联, 声明 `color-scheme: dark` 防止客户端反色; 单列、最宽 560px, 用表格布局兼容邮件客户端
 
 ## Alternatives considered
@@ -27,6 +31,8 @@ Decision-ID: mirror-email-report
 - 直接调用 emall 的 `send_tg_report.py`: 能复用发信代码, 但它的报告结构和样式专为 Telegram 签到设计, 跨子项目导入还会把两个 uv 项目耦合起来, 因此只沿用同名环境变量
 - 用第三方 Action (如 dawidd6/action-send-mail) 发信: 不用写 SMTP 代码, 但 HTML 要在工作流里拼, 私有仓库名得写进文件再交给另一个步骤, 增加泄露面, 也无法单测
 - 用推送前后 `ls-remote` 对比判断有无更新: 结果一样, 但每个仓库每个平台多一次网络请求, porcelain 输出已经够用
+
+- Summary 保持一张大表: 实现最简单, 但 90 个仓库乘 3 个平台是 270 行, 失败埋在中间, 也看不出每个平台的整体情况
 
 ## Consequences
 
