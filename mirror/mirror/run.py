@@ -67,6 +67,16 @@ class RunReport:
         return any(not problem.startswith("跳过") for problem in self.target_problems.values())
 
 
+BLOCKED_MARKERS = ("disabled by GitHub staff", "Repository access blocked")
+
+
+def source_blocked(message: str) -> str:
+    """GitHub refusing a repository it has disabled is not something a retry or this run can fix."""
+    if any(marker in message for marker in BLOCKED_MARKERS):
+        return "GitHub 已禁用该源仓库, 无法拉取; 申诉恢复或在 source.exclude 里排除"
+    return ""
+
+
 def retry(action: Callable[[], T], attempts: int, delay: float = 2.0) -> T:
     """Retry git and network failures; other errors are configuration problems and fail at once."""
     for attempt in range(attempts + 1):
@@ -77,7 +87,7 @@ def retry(action: Callable[[], T], attempts: int, delay: float = 2.0) -> T:
             transient = (isinstance(error, GitError) and not isinstance(error, GitTimeout)) or (
                 isinstance(error, HttpError) and error.status in {0, 429, 500, 502, 503, 504}
             )
-            if not transient or attempt == attempts:
+            if not transient or attempt == attempts or source_blocked(str(error)):
                 raise
             time.sleep(delay * 2**attempt)
     raise RuntimeError("unreachable")
@@ -160,7 +170,7 @@ def push(repo: SourceRepo, mirror_dir: Path, target: Target, name: str, config: 
     off, in slices of push_step_mb so progress survives a timeout and the next run continues where this one stopped
     """
     url, credentials, prune = target.push_url(name), target.credentials(), config.policy.prune
-    step_mb = config.policy.push_step_mb
+    step_mb = target.config.push_step_mb or config.policy.push_step_mb
     sliced = repo.size_kb > step_mb * 1024
     if not sliced:
         try:
@@ -274,12 +284,14 @@ def sync_repo(
         try:
             retry(lambda: git.fetch_mirror(directory, source.clone_url(repo.name), source.credentials()), config.policy.max_retries)
         except GitError as error:
+            blocked = source_blocked(str(error))
             return [
                 Outcome(
                     repo=repo.name,
                     target=t.config.name,
                     target_repo=target_name(repo, t.config),
-                    error=f"拉取源仓库失败: {error}",
+                    error="" if blocked else f"拉取源仓库失败: {error}",
+                    skipped=blocked,
                     private=repo.private,
                 )
                 for t in targets

@@ -42,6 +42,8 @@ targets:
     token_env: GITEE_TOKEN
     # Gitee 免费版单仓库上限 500 MB, 超过的仓库直接跳过并在邮件里提醒 (不再推 30 分钟后失败); 开了会员就调大, 0 = 不限
     max_repo_mb: 500
+    # Gitee 从美国 runner 很慢, 200 MB 一段会超过 git_timeout; 这里单独切小 (0 = 用 policy.push_step_mb)
+    push_step_mb: 50
     # 平台不接受的名字 (如 __HX-Data__ 开头结尾的 _ . -) 会自动改成 HX-Data; 想用别的名字就写 rename:
     # rename: { "__HX-Data__": "HX-Data-backup" }
 

@@ -10,6 +10,8 @@ import urllib.request
 from typing import Any
 
 RETRY_STATUS = {429, 500, 502, 503, 504}
+RATE_LIMIT_RETRIES = 6
+MAX_WAIT = 90.0
 USER_AGENT = "hx-workflows-mirror"
 
 
@@ -17,6 +19,22 @@ class HttpError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
+
+
+def rate_limit_wait(headers: object, fallback: float) -> float:
+    """Seconds to wait after a 429: Retry-After, else RateLimit-Reset (epoch), else the backoff; capped at MAX_WAIT."""
+    get = getattr(headers, "get", None)
+    value = get("Retry-After") if get else None
+    reset = get("RateLimit-Reset") or get("X-RateLimit-Reset") if get else None
+    wait = fallback
+    try:
+        if value:
+            wait = float(value)
+        elif reset:
+            wait = float(reset) - time.time()
+    except ValueError:
+        wait = fallback
+    return min(MAX_WAIT, max(fallback, wait))
 
 
 def quote(value: str) -> str:
@@ -53,7 +71,9 @@ class JsonClient:
         payload = None if body is None else json.dumps(body).encode("utf-8")
         safe = method in {"GET", "HEAD"}
         attempts = self._retries + 1 if safe else 1
-        for attempt in range(attempts):
+        attempt = 0
+        limited = 0
+        while True:
             request = urllib.request.Request(url, data=payload, method=method)
             request.add_header("User-Agent", USER_AGENT)
             for key, value in self._headers.items():
@@ -71,16 +91,22 @@ class JsonClient:
                         return None
             except urllib.error.HTTPError as error:
                 detail = error.read().decode("utf-8", errors="replace")[:300]
+                # A 429 was never processed, so any method may retry it, with a longer budget than other errors.
+                if error.code == 429 and limited < max(self._retries, RATE_LIMIT_RETRIES):
+                    time.sleep(rate_limit_wait(error.headers, self._sleep * 2 ** min(limited, 5)))
+                    limited += 1
+                    continue
                 if error.code in RETRY_STATUS and attempt + 1 < attempts:
                     time.sleep(self._sleep * 2**attempt)
+                    attempt += 1
                     continue
                 raise HttpError(error.code, f"{method} {path} 返回 {error.code}: {detail}") from None
             except (urllib.error.URLError, TimeoutError, OSError):
                 if attempt + 1 < attempts:
                     time.sleep(self._sleep * 2**attempt)
+                    attempt += 1
                     continue
                 raise HttpError(0, f"{method} {path} 网络失败") from None
-        raise HttpError(0, f"{method} {path} 没有返回")
 
     def get_or_none(self, path: str, params: dict[str, str] | None = None) -> Any:
         try:

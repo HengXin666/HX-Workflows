@@ -98,6 +98,7 @@ targets:
 | | `visibility` | 跟 `policy` | 只对这个平台覆盖可见性规则 |
 | | `include` / `exclude` | `[]` | 只对这个平台过滤仓库 |
 | | `rename` | `{}` | `源仓库名: 目标仓库名`. 不写时不合法的名字会自动清理 |
+| | `push_step_mb` | `0` | 该平台单独的分段大小, `0` 用 `policy.push_step_mb`; 慢的平台调小 |
 | | `max_repo_mb` | Gitee `500`, 其他 `0` | 平台单仓库容量上限, 超过的仓库跳过; `0` 不限 |
 
 加新平台 (比如自建 Forgejo) 时: 在 `targets` 加一段, 新建对应 secret, 再在 [工作流](../.github/workflows/mirror-sync.yml) 的「同步」步骤 `env` 里加一行 `FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}`.

@@ -51,6 +51,7 @@ class TargetConfig:
     exclude: tuple[str, ...] = ()
     rename: dict[str, str] = field(default_factory=dict)
     max_repo_mb: int = 0
+    push_step_mb: int = 0
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,7 @@ def _target(raw: object, index: int) -> TargetConfig:
         exclude=_words(raw, "exclude"),
         rename=_rename(raw),
         max_repo_mb=_int(raw, "max_repo_mb", DEFAULT_MAX_REPO_MB.get(provider, 0), 0),
+        push_step_mb=_int(raw, "push_step_mb", 0, 0),
     )
 
 
