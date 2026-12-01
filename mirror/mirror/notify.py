@@ -39,8 +39,9 @@ INK = {
     "destructive": "#fc5855",
     "destructive_soft": "#361d1e",
 }
-FONT = '"Geist", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
-MONO = '"Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+# Single quotes only: these go inside style="..." attributes, where a double quote ends the attribute
+FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Roboto, sans-serif"
+MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 PROVIDER_LABELS = {
     "gitlab": "GitLab",
     "gitee": "Gitee",
@@ -206,29 +207,56 @@ def _stat(label: str, value: int, kind: str) -> str:
     )
 
 
-def _tree(lines: list[tuple[str, str]]) -> str:
-    """Folder-style rows: (content, note). The last child gets a closing branch."""
-    rows = []
-    for index, (content, note) in enumerate(lines):
-        branch = "└" if index == len(lines) - 1 else "├"
-        right = f'<td align="right" valign="top" style="padding:3px 0 3px 8px;white-space:nowrap;">{note}</td>' if note else "<td></td>"
-        rows.append(
-            f'<tr><td width="18" valign="top" style="padding:3px 0;color:{INK["border"]};font-family:{MONO};font-size:13px;'
-            f'line-height:20px;">{branch}</td><td valign="top" style="padding:3px 0;font-size:13px;line-height:20px;">'
-            f"{content}</td>{right}</tr>"
-        )
+def _rows(lines: list[str], divided: bool = True) -> str:
+    """Stacked rows with hairline dividers; one cell each so long names wrap instead of widening the mail."""
+    cells = []
+    for index, content in enumerate(lines):
+        line = f"border-top:1px solid {INK['border']};" if divided and index else ""
+        cells.append(f'<tr><td style="padding:9px 0;{line}font-size:13px;line-height:20px;">{content}</td></tr>')
+    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">' + "".join(cells) + "</table>"
+
+
+def _chip(url: str, text: str, kind: str) -> str:
+    """A mirror link as a small pill coloured by that platform's outcome."""
+    colors = {
+        "ok": (INK["muted"], INK["foreground"]),
+        "brand": (INK["brand_soft"], INK["brand"]),
+        "warning": (INK["warning_soft"], INK["warning"]),
+        "failed": (INK["destructive_soft"], INK["destructive"]),
+    }
+    background, color = colors.get(kind, (INK["muted"], INK["muted_fg"]))
     return (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 4px 2px;">'
-        + "".join(rows)
-        + "</table>"
+        f'<a href="{escape(url, quote=True)}" style="display:inline-block;margin:4px 6px 0 0;padding:2px 9px;'
+        f'border-radius:999px;background:{background};color:{color};font-size:12px;line-height:18px;'
+        f'text-decoration:none;white-space:nowrap;">{escape(text)}</a>'
     )
 
 
-def _folder(title: str, meta: str, children: str) -> str:
+def _detail(text: str) -> str:
     return (
-        f'<div style="margin:8px 0 2px;font-size:13px;line-height:20px;color:{INK["foreground"]};">'
-        f'<span style="font-size:14px;margin-right:6px;">📁</span>{title}'
-        f'<span style="color:{INK["muted_fg"]};"> {meta}</span></div>{children}'
+        f'<div style="margin-top:6px;padding:7px 9px;border-radius:8px;background:{INK["muted"]};font-family:{MONO};'
+        f'font-size:11.5px;line-height:17px;color:{INK["muted_fg"]};word-break:break-all;">{escape(text)}</div>'
+    )
+
+
+def _matrix(header: list[str], rows: list[tuple[str, list[str], bool]]) -> str:
+    """Repository by platform grid: a name column that wraps, then one fixed narrow column of dots per platform."""
+    head = "".join(
+        f'<td width="40" align="center" style="padding:0 0 6px;font-size:10.5px;color:{INK["muted_fg"]};">{escape(h)}</td>'
+        for h in header
+    )
+    body = []
+    for name, dots, marked in rows:
+        tint = f"background:{INK['brand_soft']};" if marked else ""
+        cells = "".join(f'<td width="40" align="center" style="padding:5px 0;{tint}">{dot}</td>' for dot in dots)
+        body.append(
+            f'<tr><td style="padding:5px 6px;{tint}font-size:12.5px;line-height:18px;word-break:break-word;">{name}</td>{cells}</tr>'
+        )
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">'
+        f'<tr><td style="padding:0 0 6px 6px;font-size:10.5px;color:{INK["muted_fg"]};">仓库</td>{head}</tr>'
+        + "".join(body)
+        + "</table>"
     )
 
 
@@ -263,121 +291,136 @@ def render_email(config: Config, report: RunReport, run_url: str = "", now: date
     kind, verdict = _overall(report)
     source_url = f"{config.source.base_url}/{config.source.owner}"
     dry = " (试跑, 未写入)" if report.dry_run else ""
-    platform_names = " · ".join(
-        PROVIDER_LABELS.get(t.provider, t.name) for t in config.targets if t.name not in report.target_problems
-    ) or "无可用平台"
+    live = [t for t in config.targets if t.name not in report.target_problems]
+    muted = INK["muted_fg"]
 
-    def mirror_links(repo_name: str) -> str:
-        parts = []
-        for item in by_repo.get(repo_name, []):
-            target = targets.get(item.target)
-            if target is None or item.skipped:
-                continue
-            label = PROVIDER_LABELS.get(target.provider, target.name)
-            parts.append(_dot(_status(item)) + _link(repo_url(target, item.target_repo), label, muted=True))
-        return '<span style="margin-left:10px;"></span>'.join(parts)
+    def label(target: TargetConfig) -> str:
+        return PROVIDER_LABELS.get(target.provider, target.name)
+
+    def chip_kind(item: Outcome) -> str:
+        status = _status(item)
+        return "brand" if status == "ok" and item.changed else status
 
     sections = []
 
     if report.source_error or failed or warned:
+        # One row per repository and message, so a repo failing the same way everywhere reads once.
+        groups: dict[tuple[str, str], list[Outcome]] = {}
+        for item in failed + warned:
+            detail = (item.error or "; ".join(item.warnings) or item.skipped)[:300]
+            groups.setdefault((item.repo, detail), []).append(item)
         rows = []
         if report.source_error:
-            rows.append((f'{_dot("failed")}<b style="font-weight:500;">GitHub</b>', ""))
-            rows.append((f'<span style="color:{INK["muted_fg"]};">{escape(report.source_error)}</span>', ""))
-        for item in failed + warned:
-            target = targets.get(item.target)
-            where = _link(repo_url(target, item.target_repo), item.target, muted=True) if target else escape(item.target)
-            detail = (item.error or "; ".join(item.warnings) or item.skipped)[:300]
-            rows.append(
-                (
-                    f'{_dot("failed" if item.error else "warning")}{escape(item.repo)}'
-                    f'<span style="color:{INK["muted_fg"]};"> › </span>{where}'
-                    f'<div style="margin-top:2px;font-family:{MONO};font-size:11px;line-height:16px;color:{INK["muted_fg"]};'
-                    f'word-break:break-all;">{escape(detail)}</div>',
-                    "",
-                )
+            rows.append(f'{_dot("failed")}<b style="font-weight:600;">GitHub</b>{_detail(report.source_error)}')
+        for (repo_name, detail), items in groups.items():
+            chips = "".join(
+                _chip(repo_url(targets[i.target], i.target_repo), label(targets[i.target]), "failed" if i.error else "warning")
+                for i in items
+                if i.target in targets
             )
-        sections.append(_card("失败与提醒", _tree(rows), str(len(failed) + len(warned) + (1 if report.source_error else 0))))
+            worst = "failed" if any(i.error for i in items) else "warning"
+            rows.append(f'{_dot(worst)}<b style="font-weight:600;">{escape(repo_name)}</b><div>{chips}</div>{_detail(detail)}')
+        sections.append(_card("失败与提醒", _rows(rows), str(len(rows))))
 
     if changed:
-        rows = [
-            (
-                f'{_link(f"{source_url}/{repo.name}", repo.name, True)}{_private_mark(repo.private)}'
-                f'<div style="color:{INK["muted_fg"]};font-size:12px;">{escape(_actions_text(by_repo.get(repo.name, [])))}</div>'
-                f'<div style="font-size:12px;">{mirror_links(repo.name)}</div>',
-                "",
+        rows = []
+        for repo in changed:
+            items = [i for i in by_repo.get(repo.name, []) if i.target in targets and not i.skipped]
+            chips = "".join(
+                _chip(
+                    repo_url(targets[i.target], i.target_repo),
+                    label(targets[i.target]) + (f" +{i.updated_refs}" if i.updated_refs else ""),
+                    chip_kind(i),
+                )
+                for i in items
             )
-            for repo in changed
-        ]
-        sections.append(_card(f"今日同步 · {len(changed)} 个仓库有更新", _tree(rows)))
+            rows.append(f'{_link(f"{source_url}/{repo.name}", repo.name)}{_private_mark(repo.private)}<div>{chips}</div>')
+        sections.append(_card(f"今日同步 · {len(changed)} 个仓库有更新", _rows(rows), "+N 为推送的分支/标签数"))
     else:
         sections.append(_card("今日同步", _empty("今天没有仓库有新的提交、标签或设置变化, 各平台都已是最新.")))
 
-    folders = []
-    private_names = {repo.name for repo in repos if repo.private}
+    platform_rows = []
     for target in config.targets:
-        provider = PROVIDER_LABELS.get(target.provider, target.provider)
-        location = _link(owner_url(target), f"{provider} · {target.owner}")
+        location = _link(owner_url(target), f"{label(target)} · {target.owner}")
         problem = report.target_problems.get(target.name, "")
-        items = [item for item in report.outcomes if item.target == target.name]
         if problem:
             kind_ = "skipped" if problem.startswith("跳过") else "failed"
-            folders.append(_folder(location, _badge(kind_, "跳过" if kind_ == "skipped" else "失败"), _tree([(
-                f'<span style="color:{INK["muted_fg"]};font-size:12px;">{escape(problem.removeprefix("跳过: "))}</span>', "")])))
+            text = problem.removeprefix("跳过: ")
+            platform_rows.append(f'{location} {_badge(kind_, "跳过" if kind_ == "skipped" else "失败")}'
+                                 f'<div style="color:{muted};font-size:12px;">{escape(text)}</div>')
             continue
-        ok = sum(1 for item in items if _status(item) == "ok")
-        rows = []
-        for item in sorted(items, key=lambda i: i.repo.lower()):
-            if item.skipped:
+        items = [item for item in report.outcomes if item.target == target.name and not item.skipped]
+        done = sum(1 for item in items if _status(item) == "ok")
+        news = sum(1 for item in items if item.changed)
+        bad = sum(1 for item in items if item.error)
+        meta = f"{done}/{len(items)} 完成 · {news} 个有更新" + (f" · {bad} 个失败" if bad else "")
+        platform_rows.append(f'{_dot("failed" if bad else "ok")}{location}<div style="color:{muted};font-size:12px;">{meta}</div>')
+    sections.append(_card("各平台", _rows(platform_rows)))
+
+    grid = []
+    for repo in repos:
+        outcome = {item.target: item for item in by_repo.get(repo.name, [])}
+        dots = []
+        for target in live:
+            item = outcome.get(target.name)
+            if item is None or item.skipped:
+                dots.append(f'<span style="color:{muted};font-size:11px;">–</span>')
                 continue
-            note = _badge("brand", "更新") if item.changed else ""
-            rows.append((
-                _dot(_status(item)) + _link(repo_url(target, item.target_repo), item.target_repo, True)
-                + _private_mark(item.repo in private_names), note))
-        folders.append(_folder(location, f"{ok}/{len(rows)}", _tree(rows) if rows else _empty("没有仓库")))
+            dot = _dot(chip_kind(item)).replace("margin-right:7px;", "")
+            dots.append(f'<a href="{escape(repo_url(target, item.target_repo), quote=True)}" style="text-decoration:none;">{dot}</a>')
+        name = _link(f"{source_url}/{repo.name}", repo.name) + _private_mark(repo.private)
+        grid.append((name, dots, any(item.changed or item.error for item in outcome.values())))
     excluded = len(report.skipped_repos)
-    tail = (
-        f'<div style="margin-top:8px;color:{INK["muted_fg"]};font-size:12px;">另有 {excluded} 个仓库按配置规则不同步</div>'
-        if excluded
-        else ""
+    legend = (
+        f'<div style="margin-top:10px;color:{muted};font-size:11.5px;line-height:18px;">'
+        + "".join(f'<span style="margin-right:12px;white-space:nowrap;">{_dot(k)}{t}</span>' for k, t in (("ok", "已是最新"), ("brand", "有更新"), ("failed", "失败")))
+        + "<br>点圆点打开该平台的镜像"
+        + (f"<br>另有 {excluded} 个仓库按配置规则不同步" if excluded else "")
+        + "</div>"
     )
-    sections.append(_card(f"已配置的仓库 · {len(repos)} 个", "".join(folders) + tail, "点仓库名打开镜像"))
+    sections.append(_card(f"已配置的仓库 · {len(repos)} 个", _matrix([label(t) for t in live], grid) + legend))
 
     button = (
-        f'<a href="{escape(run_url, quote=True)}" style="display:inline-block;padding:9px 16px;border-radius:10px;'
-        f'background:{INK["primary"]};color:{INK["primary_fg"]};font-size:13px;font-weight:500;text-decoration:none;">查看本次运行</a>'
+        f'<a href="{escape(run_url, quote=True)}" style="display:block;padding:11px 16px;border-radius:10px;text-align:center;'
+        f'background:{INK["primary"]};color:{INK["primary_fg"]};font-size:14px;font-weight:600;text-decoration:none;">查看本次运行</a>'
         if run_url
         else ""
     )
+    fail_count = len(failed) + (1 if report.source_error else 0)
     stats = (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{INK["card"]};'
         f'border:1px solid {INK["border"]};border-radius:12px;"><tr>'
         + _stat("已配置", len(repos), "")
         + _stat("今日更新", len(changed), "brand")
-        + _stat("失败", len(failed) + (1 if report.source_error else 0), "failed" if failed or report.source_error else "")
+        + _stat("失败", fail_count, "failed" if fail_count else "")
         + _stat("提醒", len(warned), "warning" if warned else "")
         + "</tr></table>"
     )
+    accent = {"ok": INK["success"], "warning": INK["warning"]}.get(kind, INK["destructive"])
+    platforms = " · ".join(label(t) for t in live) or "无可用平台"
     html = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark">
 <title>{escape(day)} 镜像同步</title>
-<style>:root{{color-scheme:dark;}} @media (max-width:480px){{.wrap{{padding:14px 8px !important;}}}}</style></head>
+<style>:root{{color-scheme:dark;}} a{{color:inherit;}}
+@media (max-width:480px){{.wrap{{padding:12px 10px !important;}} .hero{{font-size:20px !important;}}}}</style></head>
 <body style="margin:0;padding:0;background:{INK["background"]};font-family:{FONT};color:{INK["foreground"]};-webkit-text-size-adjust:100%;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{INK["background"]}" style="background:{INK["background"]};">
-<tr><td class="wrap" align="center" style="padding:24px 12px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;">
-<tr><td style="padding:0 2px 14px;">
-  <div style="font-size:12px;color:{INK["muted_fg"]};">{_dot("brand")}HX-Workflows · 多平台镜像同步</div>
-  <div style="margin-top:8px;font-size:20px;line-height:28px;font-weight:600;color:{INK["foreground"]};">{escape(day)} 同步报告{escape(dry)}</div>
-  <div style="margin-top:6px;">{_badge(kind, verdict)}</div>
-  <div style="margin-top:8px;font-size:12px;color:{INK["muted_fg"]};">{_link(source_url, f"GitHub · {config.source.owner}", muted=True)} → {escape(platform_names)}</div>
-</td></tr>
+<tr><td class="wrap" align="center" style="padding:24px 14px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;font-family:{FONT};">
+<tr><td style="padding:0 0 12px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+  style="background:{INK["card"]};border:1px solid {INK["border"]};border-top:3px solid {accent};border-radius:12px;">
+<tr><td style="padding:16px 16px 14px;">
+  <div style="font-size:12px;color:{muted};">{_dot("brand")}HX-Workflows · 多平台镜像同步</div>
+  <div class="hero" style="margin-top:8px;font-size:22px;line-height:30px;font-weight:700;color:{INK["foreground"]};">{escape(day)} 同步报告{escape(dry)}</div>
+  <div style="margin-top:8px;">{_badge(kind, verdict)}</div>
+  <div style="margin-top:10px;font-size:12px;line-height:18px;color:{muted};">{_link(source_url, f"GitHub · {config.source.owner}", muted=True)} → {escape(platforms)}</div>
+</td></tr></table></td></tr>
 <tr><td style="padding:0 0 12px;">{stats}</td></tr>
 {"".join(sections)}
-<tr><td style="padding:4px 2px 0;">{button}
-  <div style="margin-top:12px;font-size:11px;line-height:17px;color:{INK["muted_fg"]};">
-    含私有仓库名, 只发到你配置的邮箱, 不会出现在公开的运行日志里. 生成于 {escape(when.strftime("%Y-%m-%d %H:%M"))} (北京时间).</div>
+<tr><td style="padding:4px 0 0;">{button}
+  <div style="margin-top:12px;font-size:11px;line-height:17px;color:{muted};text-align:center;">
+    含私有仓库名, 只发到你配置的邮箱, 不会出现在公开的运行日志里<br>生成于 {escape(when.strftime("%Y-%m-%d %H:%M"))} (北京时间)</div>
 </td></tr>
 </table></td></tr></table></body></html>"""
 
