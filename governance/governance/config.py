@@ -59,6 +59,7 @@ class Config:
     max_header_length: int = 72
     pr_commits: str = "warn"
     skip_bot_commits: bool = True
+    bot_prefixes: tuple[str, ...] = ()
     setup_branch: str = "governance/setup"
     settings: Settings = field(default_factory=Settings)
     ruleset_enabled_for_public: bool = True
@@ -180,6 +181,9 @@ def parse_config(text: str) -> Config:
     pr_commits = str(data.get("pr_commits", "warn"))
     if pr_commits not in {"warn", "error", "off"}:
         raise ValueError("pr_commits 只能是 warn / error / off")
+    bot_prefixes = _words(data, "bot_prefixes")
+    if any(not prefix or "," in prefix or '"' in prefix for prefix in bot_prefixes):
+        raise ValueError("bot_prefixes 的每一项必须非空, 且不能有逗号或双引号")
     types = _words(data, "commit_types") or Config.__dataclass_fields__["commit_types"].default
     for kind in types:
         if not re.fullmatch(r"[a-z]+", kind):
@@ -200,6 +204,7 @@ def parse_config(text: str) -> Config:
         max_header_length=max(20, _int(data, "max_header_length", 72)),
         pr_commits=pr_commits,
         skip_bot_commits=_bool(data, "skip_bot_commits", True),
+        bot_prefixes=bot_prefixes,
         setup_branch=str(data.get("setup_branch") or "governance/setup"),
         settings=settings,
         ruleset_enabled_for_public=_bool(ruleset_raw, "enabled_for_public", True),
