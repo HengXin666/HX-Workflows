@@ -77,7 +77,7 @@ cd governance && PYTHONPATH=. uv run --group dev pytest -q tests
 - 约定式 `conventional`: `type(scope): 描述`, 例如 `feat(login): 支持扫码登录`. scope 可省, 破坏性改动可写 `feat!: ...`
 - 方括号 `bracket`: `[type]: 描述` 或 `[type] 描述`, 例如 `[fix]: 修复登录按钮无响应`. scope 写成 `[fix(ui)]: ...`
 
-类型默认是 `feat fix docs style refactor perf test build ci chore revert`, 标题行 (含类型) 不超过 72 个字符. 合并提交 (`Merge ...`)、`Revert "..."`、`Initial commit` 和 `fixup!` / `squash!` 不检查.
+类型默认是 `feat fix docs style refactor perf test build ci chore revert`, 标题行 (含类型) 不超过 72 个字符. 合并提交 (`Merge ...`)、`Revert "..."`、`Initial commit` 和 `fixup!` / `squash!` 不检查. 以 [config.yml](./config.yml) 里 `bot_prefixes` 某一项开头的 PR 标题和提交 (如 `[LoLi-Bot] 同步 Music: ...`) 是自家机器人写的, 也不检查.
 
 风格怎么定, 按顺序:
 

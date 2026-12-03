@@ -272,6 +272,7 @@ def plan_repo(snapshot: RepoSnapshot, config: Config, reviewed_style: str | None
                 pr_commits=config.pr_commits,
                 skip_bot_commits=config.skip_bot_commits,
                 check_name=config.required_check,
+                bot_prefixes=config.bot_prefixes,
             )
         )
         plan.file_changes, plan.files_skipped = plan_files(snapshot, desired, override.overwrite_custom_files)

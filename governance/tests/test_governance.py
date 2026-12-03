@@ -91,7 +91,9 @@ def make_snapshot(**changes: object) -> RepoSnapshot:
 
 def onboarded_files(style: str = "conventional", baseline: str = "b" * 40, branch: str = "main") -> tuple[dict, dict]:
     rendered = render_files(
-        RenderInput(style, CONFIG.commit_types, CONFIG.max_header_length, baseline, branch, CONFIG.pr_commits, True, "commit-lint")
+        RenderInput(
+            style, CONFIG.commit_types, CONFIG.max_header_length, baseline, branch, CONFIG.pr_commits, True, "commit-lint", CONFIG.bot_prefixes
+        )
     )
     return {path: spec.content for path, spec in rendered.items()}, {path: spec.mode for path, spec in rendered.items()}
 
@@ -160,6 +162,14 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("超过 72", errors[0])
 
+    def test_bot_prefixes_skip_validation(self) -> None:
+        convention = Convention(style="bracket", bot_prefixes=("[LoLi-Bot]",))
+        for header in ("[LoLi-Bot] 同步 Music: 「feat(music): 新歌」", "[LoLi-Bot]: ご主人さま、プレイリストを更新しましたにゃ♪"):
+            self.assertEqual(validate(header, convention), [], header)
+            self.assertNotEqual(validate(header, Convention(style="bracket")), [], header)
+        self.assertNotEqual(validate("[LoLi-Botx] 同步", convention), [])
+        self.assertNotEqual(validate("random title", convention), [])
+
     def test_header_skips_comments(self) -> None:
         self.assertEqual(commit_lint.header_of("# 注释\n\nfeat: a\n\n正文"), "feat: a")
 
@@ -195,6 +205,13 @@ class ConventionFileTest(unittest.TestCase):
         self.assertEqual(parsed.max_header_length, 72)
         self.assertEqual(parsed.pr_commits, "warn")
         self.assertTrue(parsed.skip_bot_commits)
+        self.assertEqual(parsed.bot_prefixes, CONFIG.bot_prefixes)
+
+    def test_bot_prefixes_round_trip(self) -> None:
+        data = RenderInput("bracket", CONFIG.commit_types, 72, "c" * 40, "main", "warn", True, "commit-lint", ("[LoLi-Bot]", "[x]"))
+        parsed = parse_convention(render_files(data)[CONVENTION].content)
+        self.assertEqual(parsed.bot_prefixes, ("[LoLi-Bot]", "[x]"))
+        self.assertEqual(CONFIG.bot_prefixes, ("[LoLi-Bot]",))
 
     def test_bad_style(self) -> None:
         with self.assertRaises(ValueError):
@@ -412,6 +429,7 @@ class ConfigTest(unittest.TestCase):
             ('color: "1d76db"', 'color: "blue"'),
             ("squash_merge_commit_title: PR_TITLE", "squash_merge_commit_title: TITLE"),
             ("pr_commits: warn", "pr_commits: maybe"),
+            ('bot_prefixes: ["[LoLi-Bot]"]', 'bot_prefixes: ["a,b"]'),
         ):
             with self.assertRaises(ValueError, msg=new):
                 parse_config(text.replace(old, new))

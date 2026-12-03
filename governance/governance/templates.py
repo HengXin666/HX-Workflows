@@ -40,6 +40,7 @@ class RenderInput:
     pr_commits: str
     skip_bot_commits: bool
     check_name: str
+    bot_prefixes: tuple[str, ...] = ()
 
 
 def is_managed(text: str | None) -> bool:
@@ -303,6 +304,8 @@ baseline: {data.baseline}
 # PR 里单个提交不合规时: warn 只提示, error 让检查失败, off 不检查. squash 合并只保留 PR 标题.
 pr_commits: {data.pr_commits}
 skip_bot_commits: {'true' if data.skip_bot_commits else 'false'}
+# 以这些前缀开头的 PR 标题和提交是自家机器人写的, 不检查. 前缀里不能有逗号.
+bot_prefixes: [{', '.join(f'"{prefix}"' for prefix in data.bot_prefixes)}]
 """
 
 
