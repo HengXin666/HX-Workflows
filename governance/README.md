@@ -138,7 +138,7 @@ GitHub 返回 403 / 422 (计划限制或权限不足) 时跳过并写进执行�
 - 合并设置: `settings`
 - 规则集: `ruleset`
 - 标签: `labels`, 每项 `name` / `color` / `description`, `aliases` 是可以改名迁移过来的旧标签
-- 按仓库覆盖: `overrides.<仓库名>` 可设 `style`, `ruleset`, `files`, `labels`, `settings`, `overwrite_custom_files`
+- 按仓库覆盖: `overrides.<仓库名>` 可设 `style`, `ruleset`, `files`, `labels`, `settings`, `overwrite_custom_files`, `commit_types` (在全局类型之外再允许的类型, 例如 HXLoLi 的 `ai-docs`)
 
 审阅单在这个公开仓库里, 私有仓库的名字会出现在审阅单上, 但不会出现私有仓库的代码或提交内容.
 

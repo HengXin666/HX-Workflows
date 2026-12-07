@@ -162,6 +162,17 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("超过 72", errors[0])
 
+    def test_length_ignores_squash_pr_suffix(self) -> None:
+        title = "[fix(music)]: " + "字" * 58
+        self.assertEqual(validate(title, self.bracket), [])
+        self.assertEqual(validate(title + " (#209)", self.bracket), [])
+        self.assertIn("超过 72", validate(title + "字 (#209)", self.bracket)[0])
+
+    def test_hyphenated_type(self) -> None:
+        docs = Convention(style="bracket", types=Convention().types + ("ai-docs",))
+        self.assertEqual(validate("[ai-docs]: 新增笔记本涨价的供应链视角笔记 (#221)", docs), [])
+        self.assertIn("类型", validate("[ai-docs]: 新增笔记", self.bracket)[0])
+
     def test_bot_prefixes_skip_validation(self) -> None:
         convention = Convention(style="bracket", bot_prefixes=("[LoLi-Bot]",))
         for header in ("[LoLi-Bot] 同步 Music: 「feat(music): 新歌」", "[LoLi-Bot]: ご主人さま、プレイリストを更新しましたにゃ♪"):
@@ -336,6 +347,16 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(choose_style(detect_style(snapshot.headers), CONFIG, snapshot, "conventional"), ("conventional", "reviewed"))
         forced = parse_config(_with_overrides("overrides:\n  demo:\n    style: conventional\n"))
         self.assertEqual(plan_repo(snapshot, forced).style_source, "override")
+
+    def test_override_commit_types_reach_convention_file(self) -> None:
+        snapshot = make_snapshot(headers=["[fix]: a"] * 5)
+        config = parse_config(_with_overrides("overrides:\n  demo:\n    commit_types: [ai-docs]\n"))
+        convention = parse_convention(plan_repo(snapshot, config).file_changes[CONVENTION].content)
+        self.assertIn("ai-docs", convention.types)
+        self.assertIn("feat", convention.types)
+        self.assertNotIn("ai-docs", parse_config(_with_overrides("")).commit_types)
+        with self.assertRaises(ValueError):
+            parse_config(_with_overrides("overrides:\n  demo:\n    commit_types: [AI_docs]\n"))
 
     def test_onboarded_repo_keeps_baseline_and_is_compliant(self) -> None:
         files, modes = onboarded_files("bracket", "b" * 40)
