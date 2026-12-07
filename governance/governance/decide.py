@@ -265,7 +265,7 @@ def plan_repo(snapshot: RepoSnapshot, config: Config, reviewed_style: str | None
         desired = render_files(
             RenderInput(
                 style=style,
-                types=config.commit_types,
+                types=config.commit_types + tuple(t for t in override.commit_types if t not in config.commit_types),
                 max_header_length=config.max_header_length,
                 baseline=baseline,
                 default_branch=snapshot.default_branch,

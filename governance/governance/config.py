@@ -31,6 +31,7 @@ class Override:
     files: bool = True
     ruleset: bool | None = None
     overwrite_custom_files: bool = False
+    commit_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,8 +143,13 @@ def _overrides(raw: object) -> dict[str, Override]:
         ruleset = item.get("ruleset")
         if ruleset is not None and not isinstance(ruleset, bool):
             raise ValueError(f"overrides.{repo}.ruleset 必须是 true 或 false")
+        extra = _words(item, "commit_types")
+        for kind in extra:
+            if not re.fullmatch(r"[a-z][a-z0-9-]*", kind):
+                raise ValueError(f"overrides.{repo}.commit_types 里的 `{kind}` 只能用小写字母, 数字和连字符")
         found[str(repo)] = Override(
             style=style,
+            commit_types=extra,
             settings=_bool(item, "settings", True),
             labels=_bool(item, "labels", True),
             files=_bool(item, "files", True),

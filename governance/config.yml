@@ -94,6 +94,10 @@ labels:
 #     labels: false
 #     settings: false
 #     overwrite_custom_files: true   # 覆盖仓库里已有的自定义模板
+#     commit_types: [ai-docs]        # 在全局类型之外, 这个仓库再多允许的类型
 overrides:
   HX-Workflows:
     style: conventional
+  # ai-docs 笔记的提交写 `[ai-docs]: 描述`, 和代码提交的 [docs] 区分开
+  HXLoLi:
+    commit_types: [ai-docs]
