@@ -278,6 +278,7 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(triggers["push"]["branches"], ["main"])
         job = workflow["jobs"]["commit-lint"]
         self.assertEqual(job["name"], "commit-lint")
+        self.assertEqual(job["if"], "github.event_name == 'push' || github.event.pull_request.state == 'open'")
         self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 0)
         self.assertIn("${{ github.token }}", self.files[LINT_WORKFLOW])
         self.assertEqual(self.modes[HOOK], MODE_EXEC)
