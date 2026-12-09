@@ -21,6 +21,8 @@ Decision-ID: repository-governance
 
 类型默认是全局 `commit_types`, `overrides.<仓库>.commit_types` 再为单个仓库追加 (HXLoLi 的笔记提交用 `[ai-docs]: 描述`), 类型名允许连字符. 长度检查先去掉末尾的 ` (#123)`: squash 合并会在已经通过检查的 PR 标题后追加 PR 编号, 不去掉就会让合规标题在默认分支上超长失败
 
+commit-lint 任务只在推送默认分支或 PR 仍打开时运行: 合并后机器人改 PR 正文会触发 `edited`, 那时分支已删, 检出退回默认分支, 事件里的头提交不在本地, `git log` 退出 128 (HengXin666/HX-AIOA#552)
+
 规则集只给公开仓库, 且等 commit-lint 工作流已经在默认分支上再创建, 绕过名单为空但不要求审批. 检测到工作流会直接推默认分支时默认不建. 私有仓库只靠检查失败和钩子提醒
 
 ## Alternatives considered
@@ -34,6 +36,7 @@ Decision-ID: repository-governance
 - 把 `ai-docs` 加进全局类型: 改动最小, 但其它仓库没有 ai-docs 笔记, 全局放开等于让它们也能用这个类型, 因此按仓库追加
 - 让 HXLoLi 改用 `[docs(ai-docs)]`: 不用改治理, 但用户定的规范是 `[ai-docs]`, 也已经按它合入过提交, 因此改治理适配规范
 - 把长度上限调高: 能放过 squash 后缀, 但 PR 标题本身也随之放宽, 因此只在检查时去掉后缀
+- 头提交缺失时脚本里 `git fetch refs/pull/N/head`: 能跑完, 但检查已合并的 PR 没有用处, 因此在工作流里跳过已关闭的 PR
 - 立即为所有仓库建规则集: 能最早拦截, 但在检查还不存在时要求它会锁死默认分支, 私有仓库在免费计划下也无法使用, 因此只对公开仓库并延后到检查落地
 
 ## Consequences
