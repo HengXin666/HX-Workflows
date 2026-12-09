@@ -331,6 +331,8 @@ concurrency:
 jobs:
   commit-lint:
     name: {data.check_name}
+    # 合并后机器人改 PR 正文也会触发 edited, 那时分支已删, 头提交不在检出里 (HengXin666/HX-AIOA#552)
+    if: github.event_name == 'push' || github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
