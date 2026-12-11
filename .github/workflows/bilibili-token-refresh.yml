@@ -5,6 +5,14 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: bilibili-token-refresh
+  cancel-in-progress: false
+
 jobs:
   refresh-token:
     runs-on: ubuntu-latest
@@ -22,5 +30,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.HX_DATA_PAT }}
         run: |
-          uv sync
-          uv run bilibili-token-refresh
+          set -o pipefail
+          { uv sync && uv run bilibili-token-refresh; } 2>&1 | tee "$RUNNER_TEMP/refresh.log"
+
+      - name: 失败告警
+        if: failure()
+        uses: ./.github/actions/bilibili-alert
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+        with:
+          status: failure
+          label: alert:bilibili-token
+          title: B 站 Token 保活失败
+          log: ${{ runner.temp }}/refresh.log
+          github-token: ${{ github.token }}
+
+      - name: 恢复后关闭告警
+        if: success()
+        uses: ./.github/actions/bilibili-alert
+        with:
+          status: success
+          label: alert:bilibili-token
+          title: B 站 Token 保活失败
+          github-token: ${{ github.token }}

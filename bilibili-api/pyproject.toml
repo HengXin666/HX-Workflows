@@ -18,3 +18,8 @@ allow-direct-references = true
 
 [project.scripts]
 bilibili-token-refresh = "bilibili_api.refresh_token:main"
+bilibili-alert = "bilibili_api.alert:main"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120

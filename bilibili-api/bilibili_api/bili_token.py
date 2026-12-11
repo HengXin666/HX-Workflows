@@ -6,6 +6,8 @@ B站 Token 管理 — 从 HX-Git-DB 读取，支持自动刷新
   token = mgr.get_token()        # 从 HX-Git-DB 获取有效 token
   token = mgr.refresh()           # 强制刷新并写回 HX-Git-DB
   info  = mgr.check_status()      # 检查 token 有效期
+  mgr.remaining_seconds()         # 按 saved_at 推算的剩余秒数
+  mgr.is_logged_in()              # 用现有 token 调 nav 校验
 
 Token 数据存储在 __HX-Data__ 的 bilibili-token 分支中，格式：
   {
@@ -52,8 +54,14 @@ class BiliTokenManager:
         info = mgr.check_status()
     """
 
-    def __init__(self, *, repo: str = DATA_REPO, branch: str = DATA_BRANCH,
-                 auto_refresh_days: int = 7, token: Optional[str] = None):
+    def __init__(
+        self,
+        *,
+        repo: str = DATA_REPO,
+        branch: str = DATA_BRANCH,
+        auto_refresh_days: int = 7,
+        token: Optional[str] = None,
+    ):
         self._repo = repo
         self._branch = branch
         self._auto_refresh_days = auto_refresh_days
@@ -100,10 +108,12 @@ class BiliTokenManager:
 
         resp = self.client.post(
             "https://passport.bilibili.com/x/passport-login/oauth2/refresh_token",
-            data=self._signer.sign({
-                "access_token": self._data["access_token"],
-                "refresh_token": self._data["refresh_token"],
-            }),
+            data=self._signer.sign(
+                {
+                    "access_token": self._data["access_token"],
+                    "refresh_token": self._data["refresh_token"],
+                }
+            ),
         )
         data = resp.json()
         if data.get("code") != 0:
@@ -134,6 +144,27 @@ class BiliTokenManager:
         if expires_in > 1_000_000_000:
             return max(0, expires_in - int(time.time()))
         return expires_in
+
+    def remaining_seconds(self) -> Optional[int]:
+        """按写入时间推算的剩余秒数; expires_in 是写入时的值, 不会随时间减少"""
+        if not self._data:
+            self._load_from_db()
+        saved_at = self._data.get("saved_at")
+        if not saved_at:
+            return None
+        return int(saved_at) + int(self._data.get("expires_in", 0)) - int(time.time())
+
+    def is_logged_in(self) -> bool:
+        """用现有 access_token 调 nav, code 0 才算仍能登录"""
+        if not self._data:
+            self._load_from_db()
+        if not self._data.get("access_token"):
+            return False
+        resp = self.client.get(
+            "https://api.bilibili.com/x/web-interface/nav",
+            params=self._signer.sign({"access_key": self._data["access_token"]}),
+        )
+        return resp.json().get("code") == 0
 
     def check_status(self) -> dict:
         """检查 token 在 B站 服务端的状态"""
@@ -172,6 +203,8 @@ class BiliTokenManager:
                 "mid": ti.get("mid", self._data.get("mid")),
                 "uname": self._data.get("uname"),
                 "expires_in": self._normalize_expires(ti.get("expires_in", 0)),
+                # 时间戳形式的 expires_in 已换算成从现在起的剩余秒数
+                "saved_at": int(time.time()) if ti.get("expires_in", 0) > 1_000_000_000 else self._data.get("saved_at"),
             }
 
     def _save_to_db(self):
@@ -191,11 +224,13 @@ class BiliTokenManager:
 
     def _should_refresh(self) -> bool:
         """检查 token 是否需要刷新"""
-        expires_in = self._data.get("expires_in", 0)
-        if expires_in <= 0:
+        remaining = self.remaining_seconds()
+        if remaining is None:
+            remaining = self._data.get("expires_in", 0)
+        if remaining <= 0:
             return True
         # 不足 auto_refresh_days 天就刷新
-        return (expires_in / 86400) < self._auto_refresh_days
+        return (remaining / 86400) < self._auto_refresh_days
 
     # ========== 便利属性 ==========
 

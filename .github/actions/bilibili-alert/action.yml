@@ -1,0 +1,42 @@
+name: B 站任务告警
+description: 失败时在本仓库保持一个告警 issue 并追加评论 @ 用户, 同时发邮件; 成功时关闭告警 issue. SMTP_* 由调用方在失败那一步的 env 提供
+
+inputs:
+  status:
+    description: failure 或 success
+    required: true
+  label:
+    description: 告警 issue 的标签, 每个任务一个
+    required: true
+  title:
+    description: 告警标题, 也是邮件主题
+    required: true
+  log:
+    description: 失败步骤的日志文件
+    required: false
+    default: ""
+  github-token:
+    description: 能写本仓库 issue 的 token
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: 告警 issue
+      id: alert
+      shell: bash
+      working-directory: bilibili-api
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        STATUS: ${{ inputs.status }}
+        LABEL: ${{ inputs.label }}
+        TITLE: ${{ inputs.title }}
+        LOG: ${{ inputs.log }}
+      run: uv run bilibili-alert "$STATUS" --label "$LABEL" --title "$TITLE" --log "$LOG" --mail-out "$RUNNER_TEMP/alert-mail.txt"
+
+    - name: 告警邮件
+      if: steps.alert.outputs.notified == 'true'
+      shell: bash
+      env:
+        TITLE: ${{ inputs.title }}
+      run: uv run --project emall python emall/send_alert.py --subject "$TITLE" --body-file "$RUNNER_TEMP/alert-mail.txt"

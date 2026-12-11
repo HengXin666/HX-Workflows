@@ -1,44 +1,40 @@
-"""
-CI: B站 Token 每日保活
-
-从 __HX-Data__ 读取 → 调用 B站 OAuth 刷新 → 写回 __HX-Data__
-
-用法:
-  uv run python bilibili-api/refresh_token.py
-
-环境变量:
-  GITHUB_TOKEN: GitHub PAT（HX-Git-DB 自动读取）
-"""
+"""Daily token keep-alive: refresh, and fail the job when the stored token no longer logs in"""
 
 import sys
-from datetime import datetime, timezone
 
 from bilibili_api.bili_token import BiliTokenManager
 
 
-def main():
-    mgr = BiliTokenManager()
+def _days(seconds: int | None) -> str:
+    return "未知" if seconds is None else f"{seconds / 86400:.1f} 天"
 
-    # 加载 token
+
+def main() -> int:
+    mgr = BiliTokenManager(auto_refresh_days=0)
     try:
         t = mgr.get_token()
     except RuntimeError as e:
-        print(f"❌ 读取 Token 失败: {e}")
-        sys.exit(1)
+        if not mgr.is_logged_in():
+            print(f"❌ 读取 Token 失败: {e}")
+            return 1
+        print(f"⚠️ 自动刷新失败, 现有 token 仍能登录, 保留: {e}")
+        return 0
 
     print(f"👤 {t['uname']} (UID: {t['mid']})")
-    print(f"⏳ 刷新前剩余: {t['expires_in'] / 86400:.1f} 天")
+    print(f"⏳ 刷新前剩余: {_days(mgr.remaining_seconds())}")
 
-    # 强制刷新
     try:
-        t = mgr.refresh()
+        mgr.refresh()
     except RuntimeError as e:
-        print(f"❌ 刷新失败: {e}")
-        print("⚠️ 保留现有 token（可能仍有效）")
-        sys.exit(0)
+        if mgr.is_logged_in():
+            print(f"⚠️ 刷新失败, 现有 token 仍能登录, 保留: {e}")
+            return 0
+        print(f"❌ 刷新失败且现有 token 已无法登录, 需要重新扫码 (uv run python upload_token.py): {e}")
+        return 1
 
-    print(f"✅ 刷新成功！剩余: {t['expires_in'] / 86400:.1f} 天")
+    print(f"✅ 刷新成功, 剩余: {_days(mgr.remaining_seconds())}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
