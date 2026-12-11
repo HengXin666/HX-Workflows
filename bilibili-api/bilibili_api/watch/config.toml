@@ -9,14 +9,28 @@ pgc_check = 0.85
 fallback_episode_seconds = 1440
 # shorter rows are clips, shorts or trailers
 min_sample_seconds = 300
+# unmatched uploads at least this long look like a full episode and are shown in the issue
+unmatched_min_seconds = 1200
 
 [bgm]
 # public bgm.tv user whose collections tell which episodes are already counted
 username = "heng_xin"
 
+[aliases]
+# names uploaders use to dodge moderation, mapped to the bgm subject id; tried before any other match
+"不是哥们儿" = 378862  # 别当欧尼酱了！
+"不是哥们" = 378862
+# 晓月の诗 names these by season while bgm names them by arc or spells them differently
+"桃源暗鬼 第二季" = 617948  # 桃源暗鬼 ～日光・华严之泷篇～
+"侦探已死 第二季" = 393010  # 侦探已经死了。 第二季
+"归还者的魔法要特別 第二季" = 471844  # 归还者的魔法要特别 第二季
+"恶女不才" = 545008  # 恶女不才，请多关照 ～雏宫蝶鼠换身传～
+
 [reject]
 # substrings that mark recaps, compilations, music and clips
-keywords = ["解说", "全集", "合集", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应"]
+keywords = ["解说", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应", "播客"]
+# rejected only on single-video uploads; a multi-part 1-11话全集 holds one episode per part
+single_video_keywords = ["全集", "合集"]
 # ASCII words matched as whole words
 words = ["OP", "ED", "NCOP", "NCED", "MAD", "AMV", "PV", "CM", "MMD"]
 tags = ["动漫杂谈", "影视杂谈", "影视剪辑", "音乐综合", "MAD·AMV", "鬼畜剧场", "鬼畜调教", "翻唱", "演奏", "手书", "MMD·3D"]
