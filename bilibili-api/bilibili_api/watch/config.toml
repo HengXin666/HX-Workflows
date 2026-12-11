@@ -28,7 +28,7 @@ username = "heng_xin"
 
 [reject]
 # substrings that mark recaps, compilations, music and clips
-keywords = ["解说", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应"]
+keywords = ["解说", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应", "播客"]
 # rejected only on single-video uploads; a multi-part 1-11话全集 holds one episode per part
 single_video_keywords = ["全集", "合集"]
 # ASCII words matched as whole words

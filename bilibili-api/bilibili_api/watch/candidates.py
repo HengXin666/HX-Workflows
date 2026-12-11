@@ -18,6 +18,15 @@ class _Group:
     samples: list[WatchSample] = field(default_factory=list)
 
 
+# official rows carry a badge; only these are anime, the rest are dramas, documentaries and shows
+ANIME_BADGES = frozenset({"番剧", "国创"})
+
+
+def episode_like(u: Unmatched, config: WatchConfig) -> bool:
+    """Worth showing in the issue: full episode length, and an anime badge when it is an official row"""
+    return u.seconds >= config.thresholds.unmatched_min_seconds and (not u.official or u.badge in ANIME_BADGES)
+
+
 @dataclass(frozen=True)
 class CandidateReport:
     candidates: list[EpisodeCandidate]
@@ -60,7 +69,15 @@ def build_candidates(
         episode = catalog.episode(subject, parsed.number) if subject else None
         if subject is None or episode is None:
             found = Unmatched(
-                parsed.name, parsed.number, sample.title, sample.key[0], sample.page, sample.author, sample.duration
+                parsed.name,
+                parsed.number,
+                sample.title,
+                sample.key[0],
+                sample.page,
+                sample.author,
+                sample.duration,
+                sample.business == "pgc",
+                sample.badge,
             )
             unmatched.setdefault((parsed.name, parsed.number), found)
             continue

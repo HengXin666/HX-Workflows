@@ -7,7 +7,7 @@ from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from bilibili_api.watch.candidates import build_candidates
+from bilibili_api.watch.candidates import build_candidates, episode_like
 from bilibili_api.watch.config import load_config
 from bilibili_api.watch.issue import parse_lines, parse_unmatched
 from bilibili_api.watch.matching import BgmProgress, Catalog
@@ -103,6 +103,15 @@ class UnmatchedIssueTests(unittest.TestCase):
         self.assertIn("- [ ] 未匹配 · 〖某部改名番〗第5话 · 第5话 28:20 · BVlost P1 晓月の诗", result.body)
         self.assertEqual(parse_lines(result.body), {})
         self.assertEqual(parse_unmatched(result.body), {("BVlost", 1)})
+
+    def test_only_episode_length_anime_rows_are_shown(self) -> None:
+        config = load_config()
+        drama = row("水浒传", "", 2808, 2808, bvid="", cid=23, author="", business="pgc", epid=1, show_title="第23集")
+        anime = {**drama, "badge": "番剧", "history": {**drama["history"], "cid": 24}}
+        short = row("〖某部改名番〗第5话", "", 600, 900, bvid="BVshort", cid=5)
+        shown = {u.video: episode_like(u, config) for u in report(drama, short, RENAMED_ROW).unmatched}
+        self.assertEqual(shown, {"ep1": False, "BVshort": False, "BVtougen": True})
+        self.assertTrue(all(episode_like(u, config) for u in report(anime).unmatched))
 
     def test_unmatched_section_is_rebuilt_and_rows_stay_above_it(self) -> None:
         gh = FakeGitHub()

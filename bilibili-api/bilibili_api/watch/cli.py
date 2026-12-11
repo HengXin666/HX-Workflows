@@ -10,7 +10,7 @@ import httpx
 from .._core import make_client
 from ..bili_token import BiliTokenManager
 from ..github import GitHub
-from .candidates import build_candidates
+from .candidates import build_candidates, episode_like
 from .config import load_config
 from .history import OVERLAP_SECONDS, LedgerStore, collect, fetch_history
 from .matching import BgmClient, BgmProgress, Catalog
@@ -48,11 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         store.save(ledger)
     print(f"候选 {len(report.candidates)} 集, 已计入 {len(report.settled)} 集, 未匹配 {len(report.unmatched)} 个")
     seen = seen_unmatched(gh)
-    shown = [
-        u
-        for u in report.unmatched
-        if u.seconds >= config.thresholds.unmatched_min_seconds and (u.video, u.page) not in seen
-    ]
+    shown = [u for u in report.unmatched if episode_like(u, config) and (u.video, u.page) not in seen]
     result = publish(gh, report.candidates, args.dry_run, frozenset(decided) | report.settled, unmatched=shown)
     print(f"确认 issue: {result.action} {result.title}" + (f" #{result.number}" if result.number else ""))
     if args.dry_run:

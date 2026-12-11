@@ -28,6 +28,7 @@ class WatchSample:
     tag: str = ""
     epid: int = 0
     show_title: str = ""
+    badge: str = ""
 
     @property
     def key(self) -> SampleKey:
@@ -56,6 +57,7 @@ class WatchSample:
             tag=item.get("tag_name") or "",
             epid=int(h.get("epid") or 0),
             show_title=item.get("show_title") or "",
+            badge=item.get("badge") or "",
         )
 
 
@@ -108,6 +110,8 @@ class Unmatched:
     page: int
     author: str
     seconds: int
+    official: bool = False
+    badge: str = ""
 
 
 @dataclass(frozen=True)
