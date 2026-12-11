@@ -22,15 +22,6 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      SMTP_HOST: ${{ secrets.SMTP_HOST }}
-      SMTP_PORT: ${{ secrets.SMTP_PORT }}
-      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-      SMTP_FROM: ${{ secrets.SMTP_FROM }}
-      SMTP_TO: ${{ secrets.SMTP_TO }}
-      SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
-      SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
 
     steps:
       - name: 检出 HX-Workflows
@@ -47,12 +38,20 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           set -o pipefail
-          uv sync
-          uv run bilibili-watch-sync $DRY_RUN 2>&1 | tee "$RUNNER_TEMP/watch.log"
+          { uv sync && uv run bilibili-watch-sync $DRY_RUN; } 2>&1 | tee "$RUNNER_TEMP/watch.log"
 
       - name: 失败告警
         if: failure()
         uses: ./.github/actions/bilibili-alert
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
         with:
           status: failure
           label: alert:bilibili-watch
