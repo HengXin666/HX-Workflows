@@ -1,0 +1,70 @@
+name: B站观看同步
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只打印确认 issue 正文, 不写 issue 也不保存进度"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: bilibili-watch-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM: ${{ secrets.SMTP_FROM }}
+      SMTP_TO: ${{ secrets.SMTP_TO }}
+      SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+      SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+
+    steps:
+      - name: 检出 HX-Workflows
+        uses: actions/checkout@v4
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: 同步观看记录
+        working-directory: bilibili-api
+        env:
+          GITHUB_TOKEN: ${{ secrets.HX_DATA_PAT }}
+          ANIME_GITHUB_TOKEN: ${{ secrets.HYGIENE_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          set -o pipefail
+          uv sync
+          uv run bilibili-watch-sync $DRY_RUN 2>&1 | tee "$RUNNER_TEMP/watch.log"
+
+      - name: 失败告警
+        if: failure()
+        uses: ./.github/actions/bilibili-alert
+        with:
+          status: failure
+          label: alert:bilibili-watch
+          title: B 站观看同步失败
+          log: ${{ runner.temp }}/watch.log
+          github-token: ${{ github.token }}
+
+      - name: 恢复后关闭告警
+        if: success()
+        uses: ./.github/actions/bilibili-alert
+        with:
+          status: success
+          label: alert:bilibili-watch
+          title: B 站观看同步失败
+          github-token: ${{ github.token }}
