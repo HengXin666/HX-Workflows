@@ -134,7 +134,7 @@ class CandidateTests(unittest.TestCase):
         self.assertTrue(lines[(NIA, NIA_EP10)].checked)
         self.assertIn("第10话 · 观看 23:59 / 正片 24:00 (99%) · BVnia10 P1 晓月の诗", lines[(NIA, NIA_EP10)].text)
         self.assertEqual(result.title, "B 站观看确认 (1 集)")
-        self.assertIn("确认\n\n- [x]", result.body)
+        self.assertIn("不改勾选\n\n- [x]", result.body)
 
     def test_recap_music_and_supercut_are_not_listed(self) -> None:
         self.assertEqual(candidates(RECAP, MUSIC, SUPERCUT), {})
