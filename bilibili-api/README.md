@@ -102,3 +102,33 @@ bilibili-api/
        ▼               ▼               ▼
     视频下载         封面下载         评论获取
 ```
+
+保活失败 (刷新失败且现有 token 调 `nav` 不再是 code 0) 时 job 以 1 退出, 组合 Action `.github/actions/bilibili-alert` 在本仓库保持一个 `alert:bilibili-token` issue, 追加评论 @ 用户并发邮件; 下次成功后自动关闭. 同样的错误 20 小时内只通知一次
+
+## 观看历史同步 (bilibili-watch-sync)
+
+把 B 站观看历史里的番剧集数整理成 [HXLoLi-ANiMe](https://github.com/HengXin666/HXLoLi-ANiMe) 里的确认 issue, 用户核对勾选后打 `state:待合入` 标签, 由 ANiMe 写入 bgm.tv. 这个仓库不持有 bgm 凭证
+
+```
+B 站历史 ──▶ 进度表 (__HX-Data__ 的 bilibili-history 分支, 按 bvid+cid 取最大进度)
+                │
+                ▼
+     标题解析 (番名 + 集数) ──▶ ANiMeRecord.json / bgm 搜索 ──▶ bgm 单集
+                                                                   │
+                                                                   ▼
+     同一集的观看秒数相加 / 正片时长 ──▶ ANiMe 确认 issue (flow:bili-watch)
+```
+
+- 判定: >= 0.8 默认勾选, 0.4 到 0.8 列出不勾, 低于 0.4 不列; 官方番剧 B 站进度 >= 0.85 也勾选. 阈值和过滤词在 `bilibili_api/watch/config.toml`
+- 能识别: `【4K超清/第10话】番名`, `番名 第8话`, `EP 3`, `#3`, `1-10话` 多 P 的第 N P, 标题没集数时的纯数字分 P 名, `上/下`, `(1/3)` 拆分上传会合成一集
+- 不会提出: 解说, 合集, 音乐, MAD, 片段, 短于 5 分钟的视频; ANiMe `data/bili-watch/*.json` 里已确认或拒绝的集; bgm 记录里已看到的集数以内的集
+- 已在开启 issue 里的行只更新观看数字, 不改勾选; issue 带 `state:待合入` 时整次跳过
+
+本地预览 (不写 issue, 不保存进度, 会列出匹配不到的番):
+
+```bash
+cd bilibili-api
+GITHUB_TOKEN=$(gh auth token) ANIME_GITHUB_TOKEN=$(gh auth token) uv run bilibili-watch-sync --dry-run
+```
+
+CI: `.github/workflows/bilibili-watch-sync.yml` 每 2 小时一次, 用已有的 `HX_DATA_PAT` (进度表) 和 `HYGIENE_TOKEN` (ANiMe issue); 失败时同样走 `bilibili-alert`, 标签 `alert:bilibili-watch`
