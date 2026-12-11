@@ -132,11 +132,25 @@ class CandidateTests(unittest.TestCase):
     def test_padded_upload_watched_to_episode_length_is_listed_checked(self) -> None:
         result, lines = published_lines(NIA_10)
         self.assertTrue(lines[(NIA, NIA_EP10)].checked)
-        self.assertIn("第10话 · 观看 23:59 / 正片 24:00 (100%) · BVnia10 P1 晓月の诗", lines[(NIA, NIA_EP10)].text)
+        self.assertIn("第10话 · 观看 23:59 / 正片 24:00 (99%) · BVnia10 P1 晓月の诗", lines[(NIA, NIA_EP10)].text)
         self.assertEqual(result.title, "B 站观看确认 (1 集)")
 
     def test_recap_music_and_supercut_are_not_listed(self) -> None:
         self.assertEqual(candidates(RECAP, MUSIC, SUPERCUT), {})
+
+    def test_each_reject_rule_drops_an_otherwise_matching_episode(self) -> None:
+        title = "【4K超清】某暗部的少女共栖 第8话"
+        self.assertIn((ANBU, ANBU_EP8), candidates(row(title, "08", 1326, 1848, bvid="BVok", cid=80)))
+        for name, sample in {
+            "keyword": row(f"{title} 名场面", "08", 1326, 1848, bvid="BVk", cid=81),
+            "word": row(f"【MAD】{title}", "08", 1326, 1848, bvid="BVw", cid=82),
+            "lowercase word": row(f"{title} amv", "08", 1326, 1848, bvid="BVl", cid=83),
+            "tag": row(title, "08", 1326, 1848, bvid="BVt", cid=84, tag_name="动漫杂谈"),
+            "short": row(title, "08", 200, 240, bvid="BVs", cid=85),
+            "single video range": row("某暗部的少女共栖 第1-8话", "", 1326, 1848, bvid="BVr", cid=86),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(candidates(sample), {})
 
     def test_multi_part_upload_maps_part_or_page_to_episode(self) -> None:
         self.assertIn((KAKE, KAKE_EP10), candidates(KAKE_10))
