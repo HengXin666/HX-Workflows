@@ -104,7 +104,17 @@ class Subject:
     id: int
     name: str
     names: tuple[str, ...]
-    watched_eps: int = 0
+
+
+@dataclass(frozen=True)
+class Progress:
+    """How much of a subject bgm already counts as watched"""
+
+    done: bool = False
+    counted: int = 0
+
+    def counts(self, sort: int) -> bool:
+        return self.done or 0 < sort <= self.counted
 
 
 @dataclass(frozen=True)
