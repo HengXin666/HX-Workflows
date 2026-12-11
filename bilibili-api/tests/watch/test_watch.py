@@ -11,9 +11,9 @@ from bilibili_api.watch.candidates import build_candidates
 from bilibili_api.watch.config import load_config
 from bilibili_api.watch.history import collect
 from bilibili_api.watch.issue import LABEL, parse_lines
-from bilibili_api.watch.matching import Catalog
+from bilibili_api.watch.matching import BgmProgress, Catalog
 from bilibili_api.watch.models import Ledger, WatchSample
-from bilibili_api.watch.publish import ANIME_REPO, decided_keys, dismissed_keys, publish
+from bilibili_api.watch.publish import ANIME_REPO, dismissed_keys, publish, read_archive
 from bilibili_api.watch.titles import parse_episode
 from tests.fake_github import FakeGitHub
 
@@ -21,6 +21,8 @@ NIA, NIA_EP9, NIA_EP10 = 624085, 1737860, 1737861
 ANBU, ANBU_EP8, ANBU_EP9 = 537738, 1738566, 1738567
 KAKE, KAKE_EP10 = 900001, 900110
 AHO, AHO_EP12 = 208450, 700012
+TENSHI, TENSHI_EP3 = 249637, 850086
+WATCHING, WATCHED = 3, 2
 
 
 # Agent Notes: B 站观看历史同步到 bgm 确认 issue
@@ -94,6 +96,7 @@ class FakeBgm:
     subjects: ClassVar[dict[str, dict]] = {
         "赌股求败": {"id": KAKE, "name": "賭株", "name_cn": "赌股求败"},
         "笨女孩": {"id": AHO, "name": "アホガール", "name_cn": "笨女孩"},
+        "天使降临到了我身边": {"id": TENSHI, "name": "私に天使が舞い降りた！", "name_cn": "天使降临到了我身边！"},
         "我要招架一切": {"id": 3, "name": "x", "name_cn": "我要招架一切"},
         "无职转生": {"id": 4, "name": "y", "name_cn": "无职转生"},
         "碧蓝航线": {"id": 6, "name": "アズールレーン THE ANIMATION", "name_cn": "碧蓝航线 THE ANIMATION"},
@@ -105,7 +108,11 @@ class FakeBgm:
         7: episodes(7000, 24, 1440),
         KAKE: episodes(KAKE_EP10 - 10, 12, 1440),
         AHO: episodes(AHO_EP12 - 12, 12, 720),
+        TENSHI: episodes(TENSHI_EP3 - 3, 12, 1420),
     }
+
+    def __init__(self, collections: dict[int, dict] | None = None) -> None:
+        self.collections = collections if collections is not None else dict(LIVE)
 
     def search(self, keyword: str) -> list[dict]:
         return [s for name, s in self.subjects.items() if name in keyword]
@@ -113,18 +120,32 @@ class FakeBgm:
     def episodes(self, subject_id: int) -> list[dict]:
         return self.episode_lists.get(subject_id, [])
 
+    def collection(self, username: str, subject_id: int) -> dict | None:
+        assert username == "heng_xin"
+        return self.collections.get(subject_id)
 
-def candidates(*rows, decided=frozenset()):
-    ledger = Ledger()
+
+# live bgm collections; the record above says NIA is at 6 but bgm is the source of truth
+LIVE = {NIA: {"type": WATCHING, "ep_status": 6}, ANBU: {"type": WATCHING, "ep_status": 5}}
+
+
+def report(rows, decided=frozenset(), live=None, confirmed=frozenset(), ledger=None):
+    ledger = ledger or Ledger()
     for r in rows:
         ledger.add(WatchSample.from_history(r))
-    report = build_candidates(ledger.samples.values(), Catalog(RECORD, FakeBgm()), load_config(), set(decided))
-    return {c.key: c for c in report.candidates}
+    bgm = FakeBgm(live)
+    progress = BgmProgress(bgm, "heng_xin", set(confirmed))
+    return build_candidates(ledger.samples.values(), Catalog(RECORD, bgm), load_config(), set(decided), progress)
 
 
-def published_lines(*rows, gh: FakeGitHub | None = None):
+def candidates(*rows, decided=frozenset(), live=None, confirmed=frozenset()):
+    return {c.key: c for c in report(rows, decided, live, confirmed).candidates}
+
+
+def published_lines(*rows, gh: FakeGitHub | None = None, live=None):
     gh = gh or FakeGitHub()
-    result = publish(gh.client(), list(candidates(*rows).values()), dry_run=False)
+    r = report(rows, live=live)
+    result = publish(gh.client(), r.candidates, dry_run=False, drop=r.settled)
     return result, parse_lines(result.body)
 
 
@@ -228,6 +249,49 @@ class CandidateTests(unittest.TestCase):
         old = row(NIA_TITLE.format(6), "06", 1400, 1868, bvid="BVnia6", cid=6)
         self.assertEqual(candidates(old), {})
 
+    def test_bgm_progress_is_read_live_not_from_the_record(self) -> None:
+        live = {**LIVE, NIA: {"type": WATCHING, "ep_status": 9}}
+        self.assertEqual(candidates(NIA_9, NIA_10, live=live).keys(), {(NIA, NIA_EP10)})
+
+    def test_subject_marked_watched_on_bgm_lists_none_of_its_episodes(self) -> None:
+        tenshi = row(
+            "天使降临到了我身边！",
+            "",
+            1420,
+            1420,
+            bvid="",
+            cid=3,
+            author="",
+            business="pgc",
+            epid=259655,
+            show_title="第3话",
+        )
+        self.assertIn((TENSHI, TENSHI_EP3), candidates(tenshi))
+        watched = {**LIVE, TENSHI: {"type": WATCHED, "ep_status": 0}}
+        self.assertEqual(candidates(tenshi, live=watched), {})
+
+    def test_episodes_confirmed_out_of_order_do_not_hide_earlier_ones(self) -> None:
+        nia_7 = row(NIA_TITLE.format(7), "07", 1434, 1868, bvid="BVnia7", cid=7)
+        live = {**LIVE, NIA: {"type": WATCHING, "ep_status": 8}}
+        confirmed = {(NIA, NIA_EP9), (NIA, NIA_EP10)}
+        found = candidates(nia_7, NIA_9, live=live, confirmed=confirmed, decided=confirmed)
+        self.assertEqual(found.keys(), {(NIA, NIA_EP10 - 3)})
+
+    def test_overlapping_history_across_runs_does_not_add_progress(self) -> None:
+        first = row("【4K超清】某暗部的少女共栖 第9话 (上)", "", 700, 760, bvid="BVa", cid=91)
+        second = row("【4K超清】某暗部的少女共栖 第9话 (下)", "", 700, 760, bvid="BVb", cid=92)
+        keep = lambda s: parse_episode(s, load_config()) is not None
+        ledger = Ledger()
+        collect(ledger, iter([first, first]), keep)
+        ledger = Ledger.from_json(ledger.to_json())
+        collect(ledger, iter([first, {**first, "progress": 300}]), keep)
+        once = report([], ledger=ledger).candidates
+        self.assertEqual([(c.watched, c.verdict.value) for c in once], [(700, "unchecked")])
+        collect(ledger, iter([second, first]), keep)
+        self.assertEqual(
+            [(c.watched, c.verdict.value) for c in report([], ledger=ledger).candidates], [(1400, "checked")]
+        )
+
 
 class IssueTests(unittest.TestCase):
     def test_existing_line_keeps_user_choice_and_gets_new_numbers(self) -> None:
@@ -252,7 +316,7 @@ class IssueTests(unittest.TestCase):
                 "rejected": [{"sid": ANBU, "ep": ANBU_EP8}],
             },
         }
-        decided = decided_keys(gh.client())
+        decided = read_archive(gh.client()).keys
         self.assertEqual(candidates(NIA_10, ANBU_8, NIA_9, decided=decided).keys(), {(NIA, NIA_EP9)})
 
     def test_user_notes_in_the_issue_survive_updates(self) -> None:
@@ -270,6 +334,22 @@ class IssueTests(unittest.TestCase):
         gh.issues[ANIME_REPO][0].state = "closed"
         decided = dismissed_keys(gh.client())
         self.assertEqual(candidates(NIA_9, NIA_10, decided=decided).keys(), {(NIA, NIA_EP10)})
+
+    def test_rows_now_counted_on_bgm_or_archived_leave_the_issue(self) -> None:
+        gh = FakeGitHub()
+        published_lines(NIA_9, NIA_10, ANBU_8, gh=gh)
+        issue = gh.issues[ANIME_REPO][0]
+        issue.body = issue.body.replace("- [x] <!-- bili-watch sid=537738", "- [ ] <!-- bili-watch sid=537738")
+        gh.files[ANIME_REPO] = {"data/bili-watch/1.json": {"issue": 1, "confirmed": [{"sid": NIA, "ep": NIA_EP10}]}}
+        archive = read_archive(gh.client())
+        live = {**LIVE, NIA: {"type": WATCHING, "ep_status": 10}}
+        r = report([NIA_9, NIA_10, ANBU_8], decided=archive.keys, live=live, confirmed=archive.confirmed)
+        publish(gh.client(), r.candidates, dry_run=False, drop=archive.keys | r.settled)
+        lines = parse_lines(issue.body)
+        self.assertEqual(lines.keys(), {(ANBU, ANBU_EP8)})
+        self.assertFalse(lines[(ANBU, ANBU_EP8)].checked)
+        self.assertEqual(issue.title, "B 站观看确认 (1 集)")
+        self.assertNotIn("\n\n\n", issue.body)
 
     def test_issue_waiting_for_merge_is_left_alone(self) -> None:
         gh = FakeGitHub()

@@ -10,6 +10,7 @@ from .models import EpisodeCandidate, EpisodeKey, Verdict
 LABEL = "flow:bili-watch"
 CONFIRMED_LABEL = "state:待合入"
 LINE = re.compile(r"^- \[(?P<mark>[ xX])\] <!-- bili-watch sid=(?P<sid>\d+) ep=(?P<ep>\d+) -->.*$", re.MULTILINE)
+ROW = re.compile(LINE.pattern + r"(?:\n|\Z)", re.MULTILINE)
 HEADER = (
     "B 站观看记录匹配到的番剧集数, 勾选的会写入 bgm.tv 的收藏进度\n\n"
     "核对后取消误判的勾, 再打上 `state:待合入` 标签确认; 采集端只会追加新行和更新观看时长, 不改勾选\n"
@@ -48,18 +49,22 @@ def title(count: int) -> str:
     return f"B 站观看确认 ({count} 集)"
 
 
-def merge_body(body: str | None, candidates: list[EpisodeCandidate]) -> tuple[str, int]:
-    """Rows already in the body get new numbers and keep the user's checkbox; other text is kept; new rows go last"""
+def merge_body(
+    body: str | None, candidates: list[EpisodeCandidate], drop: set[EpisodeKey] | frozenset[EpisodeKey] = frozenset()
+) -> tuple[str, int]:
+    """Rows already in the body get new numbers and keep the user's checkbox; rows in drop go away; other text is kept; new rows go last"""
     existing = parse_lines(body or "")
     fresh = {c.key: c for c in candidates}
 
     def patch(m: re.Match[str]) -> str:
         key = (int(m["sid"]), int(m["ep"]))
-        return render_line(fresh[key], m["mark"] != " ") if key in fresh else m.group(0)
+        if key in fresh:
+            return render_line(fresh[key], m["mark"] != " ") + m.group(0)[len(m.group(0).rstrip("\n")) :]
+        return "" if key in drop else m.group(0)
 
-    merged = LINE.sub(patch, body) if body else HEADER + "\n"
+    merged = ROW.sub(patch, body) if body else HEADER + "\n"
     added = [render_line(c, c.verdict is Verdict.CHECKED) for key, c in fresh.items() if key not in existing]
     if added:
         base = merged.rstrip("\n") + "\n" if body else merged
         merged = base + "\n".join(added) + "\n"
-    return merged, len(existing) + len(added)
+    return merged, len(parse_lines(merged))

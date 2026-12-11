@@ -10,6 +10,10 @@ fallback_episode_seconds = 1440
 # shorter rows are clips, shorts or trailers
 min_sample_seconds = 300
 
+[bgm]
+# public bgm.tv user whose collections tell which episodes are already counted
+username = "heng_xin"
+
 [reject]
 # substrings that mark recaps, compilations, music and clips
 keywords = ["解说", "全集", "合集", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应"]

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from .config import WatchConfig
 from .matching import Catalog
-from .models import Episode, EpisodeCandidate, EpisodeKey, SourceRef, Subject, Verdict, WatchSample
+from .models import Episode, EpisodeCandidate, EpisodeKey, Progress, SourceRef, Subject, Verdict, WatchSample
 from .titles import parse_episode
 
 
@@ -29,6 +29,7 @@ class Unmatched:
 class CandidateReport:
     candidates: list[EpisodeCandidate]
     unmatched: list[Unmatched]
+    settled: frozenset[EpisodeKey]
 
 
 def _verdict(group: _Group, config: WatchConfig) -> tuple[int, int, float, Verdict | None]:
@@ -47,9 +48,15 @@ def _verdict(group: _Group, config: WatchConfig) -> tuple[int, int, float, Verdi
 # Agent Notes: B 站观看历史同步到 bgm 确认 issue
 # .agents/notes/implemented/feature/2026-12-12-bilibili-watch-sync.md
 def build_candidates(
-    samples: Iterable[WatchSample], catalog: Catalog, config: WatchConfig, decided: set[EpisodeKey]
+    samples: Iterable[WatchSample],
+    catalog: Catalog,
+    config: WatchConfig,
+    decided: set[EpisodeKey],
+    progress: Callable[[int], Progress],
 ) -> CandidateReport:
+    """settled holds watched episodes that bgm or the archive already account for"""
     groups: dict[EpisodeKey, _Group] = {}
+    settled: set[EpisodeKey] = set()
     unmatched: dict[tuple[str, int], Unmatched] = {}
     for sample in samples:
         parsed = parse_episode(sample, config)
@@ -61,7 +68,8 @@ def build_candidates(
             unmatched.setdefault((parsed.name, parsed.number), Unmatched(parsed.name, parsed.number, sample.title))
             continue
         key = (subject.id, episode.id)
-        if key in decided or 0 < episode.sort <= subject.watched_eps:
+        if key in decided or progress(subject.id).counts(episode.sort):
+            settled.add(key)
             continue
         groups.setdefault(key, _Group(subject, episode)).samples.append(sample)
 
@@ -77,4 +85,5 @@ def build_candidates(
             )
         )
     candidates.sort(key=lambda c: (c.subject_name, c.sort))
-    return CandidateReport(candidates, sorted(unmatched.values(), key=lambda u: (u.name, u.number)))
+    unmatched_list = sorted(unmatched.values(), key=lambda u: (u.name, u.number))
+    return CandidateReport(candidates, unmatched_list, frozenset(settled))

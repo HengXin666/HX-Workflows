@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from typing import Any, Protocol
 
 import httpx
 
-from .models import Episode, Subject
+from .models import Episode, EpisodeKey, Progress, Subject
 
 BGM_API = "https://api.bgm.tv"
 USER_AGENT = "HengXin666/HX-Workflows"
@@ -18,6 +19,7 @@ NON_WORD = re.compile(r"[\W_]+", re.UNICODE)
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 # bilibili names season 1 explicitly, bgm names it without a suffix
 SEASON_ONE = frozenset({"第一季", "第1季", "第一期", "第1期"})
+COLLECTION_WATCHED = 2
 
 
 def normalize(name: str) -> str:
@@ -55,6 +57,8 @@ class Bgm(Protocol):
 
     def episodes(self, subject_id: int) -> list[dict[str, Any]]: ...
 
+    def collection(self, username: str, subject_id: int) -> dict[str, Any] | None: ...
+
 
 class BgmClient:
     def __init__(self, client: httpx.Client | None = None) -> None:
@@ -76,6 +80,13 @@ class BgmClient:
             out += page.get("data", [])
             if not page.get("data") or len(out) >= page.get("total", 0):
                 return out
+
+    def collection(self, username: str, subject_id: int) -> dict[str, Any] | None:
+        resp = self._client.get(f"{BGM_API}/v0/users/{username}/collections/{subject_id}")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
 
 
 def _aliases(raw: dict[str, Any]) -> list[str]:
@@ -106,10 +117,7 @@ class Catalog:
         for entry in record:
             anime = entry["anime_data"]
             names = tuple(normalize(n) for n in (anime.get("name_cn"), anime.get("name")) if n)
-            status = entry.get("user_status") or {}
-            subject = Subject(
-                int(anime["id"]), anime.get("name_cn") or anime["name"], names, status.get("watched_eps", 0)
-            )
+            subject = Subject(int(anime["id"]), anime.get("name_cn") or anime["name"], names)
             self._subjects.append(subject)
             if anime.get("episodes"):
                 self._episodes[subject.id] = _episodes(anime["episodes"])
@@ -124,14 +132,10 @@ class Catalog:
         score, subject = _best(query, self._subjects)
         if score == EXACT:
             return subject
-        known = {s.id: s for s in self._subjects}
         found = []
         for raw in self._bgm.search(name):
             names = tuple(normalize(n) for n in (raw.get("name_cn"), raw.get("name"), *_aliases(raw)) if n)
-            mine = known.get(int(raw["id"]))
-            found.append(
-                Subject(int(raw["id"]), raw.get("name_cn") or raw["name"], names, mine.watched_eps if mine else 0)
-            )
+            found.append(Subject(int(raw["id"]), raw.get("name_cn") or raw["name"], names))
         return _best(query, [*found, *self._subjects])[1]
 
     def episode(self, subject: Subject, number: int) -> Episode | None:
@@ -139,3 +143,26 @@ class Catalog:
             self._episodes[subject.id] = _episodes(self._bgm.episodes(subject.id))
         eps = self._episodes[subject.id]
         return next((e for e in eps if e.sort == number), None) or next((e for e in eps if e.ep == number), None)
+
+
+class BgmProgress:
+    """Live collection state per subject; ep_status is a count, so episodes confirmed from the archive are taken out and the rest is read as episodes 1 to n"""
+
+    def __init__(self, bgm: Bgm, username: str, confirmed: set[EpisodeKey]) -> None:
+        self._bgm = bgm
+        self._username = username
+        self._confirmed = Counter(sid for sid, _ in confirmed)
+        self._cache: dict[int, Progress] = {}
+
+    def __call__(self, subject_id: int) -> Progress:
+        if subject_id not in self._cache:
+            raw = self._bgm.collection(self._username, subject_id)
+            self._cache[subject_id] = (
+                Progress()
+                if raw is None
+                else Progress(
+                    raw.get("type") == COLLECTION_WATCHED,
+                    int(raw.get("ep_status") or 0) - self._confirmed[subject_id],
+                )
+            )
+        return self._cache[subject_id]

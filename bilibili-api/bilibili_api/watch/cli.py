@@ -13,8 +13,8 @@ from ..github import GitHub
 from .candidates import build_candidates
 from .config import load_config
 from .history import OVERLAP_SECONDS, LedgerStore, collect, fetch_history
-from .matching import BgmClient, Catalog
-from .publish import decided_keys, dismissed_keys, publish
+from .matching import BgmClient, BgmProgress, Catalog
+from .publish import dismissed_keys, publish, read_archive
 from .titles import parse_episode
 
 RECORD_URL = "https://raw.githubusercontent.com/HengXin666/HXLoLi-ANiMe/main/data/ANiMeRecord.json"
@@ -39,10 +39,13 @@ def main(argv: list[str] | None = None) -> int:
 
     record = httpx.get(args.record_url, timeout=120, follow_redirects=True).raise_for_status().json()
     gh = GitHub.from_env("ANIME_GITHUB_TOKEN")
-    decided = decided_keys(gh) | dismissed_keys(gh)
-    report = build_candidates(ledger.samples.values(), Catalog(record, BgmClient()), config, decided)
-    print(f"候选 {len(report.candidates)} 集, 未匹配 {len(report.unmatched)} 个")
-    result = publish(gh, report.candidates, args.dry_run)
+    archive = read_archive(gh)
+    decided = set(archive.keys | dismissed_keys(gh))
+    bgm = BgmClient()
+    progress = BgmProgress(bgm, config.bgm_username, set(archive.confirmed))
+    report = build_candidates(ledger.samples.values(), Catalog(record, bgm), config, decided, progress)
+    print(f"候选 {len(report.candidates)} 集, 已计入 {len(report.settled)} 集, 未匹配 {len(report.unmatched)} 个")
+    result = publish(gh, report.candidates, args.dry_run, frozenset(decided) | report.settled)
     print(f"确认 issue: {result.action} {result.title}" + (f" #{result.number}" if result.number else ""))
     if args.dry_run:
         for u in report.unmatched:

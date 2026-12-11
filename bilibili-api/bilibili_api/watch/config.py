@@ -37,6 +37,7 @@ class RejectRules:
 class WatchConfig:
     thresholds: Thresholds
     reject: RejectRules
+    bgm_username: str
 
 
 def load_config(path: Path = DEFAULT_PATH) -> WatchConfig:
@@ -56,4 +57,5 @@ def load_config(path: Path = DEFAULT_PATH) -> WatchConfig:
             tags=frozenset(r.get("tags", [])),
             pgc_clip_prefixes=tuple(r.get("pgc_clip_prefixes", [])),
         ),
+        bgm_username=raw["bgm"]["username"],
     )
