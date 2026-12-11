@@ -1,0 +1,38 @@
+# Agent Note: B 站观看历史同步到 bgm 确认 issue
+
+Status: implemented
+
+Decision-ID: bilibili-watch-sync
+
+## Code
+
+- `bilibili-api/bilibili_api/watch/candidates.py`
+- `bilibili-api/tests/watch/test_watch.py`
+
+## Problem
+
+用户开了 B 站大会员后番剧都在 B 站看, 大部分是 UP 主搬运, 少数是官方番剧, 博客的看番数据 (HXLoLi-ANiMe, 来自 bgm.tv) 不会跟着更新. 搬运视频的标题格式各不相同, 有片头片尾的占位, 有一集拆成几段上传, 也有多 P 合集; 播放到 80% 不等于看完, 可能 60% 正片就结束了. 匹配是模糊的, 用户要求先开 issue 确认再写 bgm.tv, 而 bgm 凭证只在 HXLoLi-ANiMe, 这个仓库不配 (HX-Workflows#18)
+
+## Decision
+
+HX-Workflows 只负责采集和匹配, 结果写成 HXLoLi-ANiMe 里唯一一个开启的确认 issue (标签 `flow:bili-watch`), 用户打 `state:待合入` 确认后由 ANiMe 写 bgm.tv. issue 格式按 HX-Workflows#18 的跨仓库契约
+
+数据形状在 `watch/models.py`: `WatchSample` 是一条历史 (视频分 P 的最远进度, `progress = -1` 视为看完), `Ledger` 按 `(bvid, cid)` 只留最大进度并记录历史游标的高水位, `EpisodeCandidate` 是一集 bgm 番剧的累计观看和判定. B 站历史每个视频只保留最后看的那一 P, 所以进度表存进 `__HX-Data__` 的 `bilibili-history` 分支 (与 token 同样走 HX-Git-DB), 每 2 小时增量拉取, 只保存能解析成某一集的记录
+
+标题解析是一张有序的正则表: 先在整串标题 (含 【】 标签, 如 `【4K超清/第10话】`) 找 `第N话/集`, `EP N`, `#N`, `N话`; 多 P 视频用分 P 名或页码 (`1-10话` 的第 10 P 是第 10 集), 单 P 的 `1-10集` 视为合集丢弃; 标题没有集数时用纯数字的分 P 名 (如 `08`); 番名去掉标签, 集数和 `上/下`, `(1/3)` 等拆分标记, 有 《》 时取书名号内. 官方番剧用 `show_title` 的集数, `出自`, `精彩` 等开头的片段丢弃. 解说, 合集, 音乐, MAD 等由 `watch/config.toml` 的关键词, 英文整词和分区标签过滤, 短于 300 秒的也丢弃
+
+番名先在 `ANiMeRecord.json` 的条目里匹配 (规范化后完全相同, 或较短一方至少 4 个字, 被包含, 且不短于较长一方的 60% 或多出的部分没有中日文 (允许 `碧蓝航线 THE ANIMATION`, 挡掉 `憨豆先生` 匹配到 `憨豆先生动画版 第一季`), 长度越接近越优), 没有完全相同的再查 bgm 搜索 (含别名) 并一起比较; 集数先按 bgm 的 `sort`, 找不到再按 `ep`. 同一集所有上传的观看秒数相加后除以 bgm 单集时长 (没有时用 1440 秒), 拆成几段的上传因此合成一集: >= 0.8 默认勾选, 0.4 到 0.8 列出不勾, 低于 0.4 不列; 官方番剧另外允许 B 站进度 >= 0.85 直接勾选. 已在 ANiMe `data/bili-watch/*.json` 里确认或拒绝的集, 以及 bgm 记录里已看到的集数以内的集不再提出. 已在开启 issue 里的行只更新观看数字, 保留用户的勾选; issue 带 `state:待合入` 时整次跳过, 等 ANiMe 处理完
+
+阈值和过滤词放 `config.toml`, 改阈值不用改代码. 工作流每 2 小时一次, 失败走 `bilibili-alert` 组合 Action (标签 `alert:bilibili-watch`), 写 ANiMe issue 用已有的 `HYGIENE_TOKEN`
+
+## Alternatives considered
+
+- 什么都不做 / 复用现有: 用户手动在 bgm.tv 点进度最可靠, 但正是用户想省掉的重复劳动; 现有 bilibili-api 只有视频, 封面, 评论, 没有历史和匹配
+- 直接在 HX-Workflows 写 bgm.tv: 少一个仓库的协作, 但要在这里再配 bgm 凭证, 用户明确拒绝, 而且跳过了人工确认
+- 按单条播放进度 >= 80% 判定: 实现最简单, 但搬运视频有片头片尾占位, 正片可能 60% 就结束, 一集拆成几段时每段都不够, 用户指出这条不成立
+- 每次只看最新一页历史, 不存进度表: 不用写 `__HX-Data__`, 但多 P 合集的历史只留最后一 P, 前面的集会丢
+- 用 B 站番剧 API 把官方番剧的 season 映射到 bgm: 官方番剧更准, 但大部分观看是搬运, 名称匹配两者都要, 先用一套
+
+## Consequences
+
+确认 issue 在公开仓库里, 会露出观看的番名和 BV 号 (用户已接受). 误匹配靠用户在 issue 里取消勾选; 匹配不到的番 (如 bgm 搜索没有同名条目) 不会出现, `--dry-run` 会列出来. 进度表只增不减, 每条约 300 字节; 规范化去掉了所有标点, 不同番名规范化后相同时会被当成同一部. 依赖 `ANiMeRecord.json` 的结构 (`anime_data.id/name/name_cn/episodes`, `user_status.watched_eps`) 和 bgm v0 API
