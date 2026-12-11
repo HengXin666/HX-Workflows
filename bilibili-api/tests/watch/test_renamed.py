@@ -19,6 +19,7 @@ from tests.watch.test_watch import ANBU, ANBU_8, RECORD, FakeBgm, episodes, row
 
 ONIMAI = 378862
 TOUGEN = 500001
+RAMUNE, RAMUNE_2 = 507634, 584847
 ONIMAI_ROW = row("【4K超清】不是哥们儿 第3话", "", 1400, 1420, bvid="BVonimai", cid=3)
 RENAMED_ROW = row("〖桃源暗嘿 第二季〗第11话", "", 1600, 1691, bvid="BVtougen", cid=11)
 
@@ -29,12 +30,24 @@ class RenamedBgm(FakeBgm):
         "别当欧尼酱了": {"id": ONIMAI, "name": "お兄ちゃんはおしまい！", "name_cn": "别当欧尼酱了！"},
         "桃源暗鬼 第二季": {"id": TOUGEN, "name": "桃源暗鬼 第2期", "name_cn": "桃源暗鬼 第二季"},
         "战斗": {"id": 9, "name": "战斗", "name_cn": "战斗"},
+        "弹珠汽水瓶里的千岁同学": {
+            "id": RAMUNE,
+            "name": "千歳くんはラムネ瓶のなか",
+            "name_cn": "弹珠汽水瓶里的千岁同学",
+        },
+        "千岁同学": {
+            "id": RAMUNE_2,
+            "name": "千歳くんはラムネ瓶のなか 第2クール",
+            "name_cn": "弹珠汽水瓶里的千岁同学 第2部分",
+        },
     }
     episode_lists: ClassVar[dict[int, list[dict]]] = {
         **FakeBgm.episode_lists,
         ONIMAI: episodes(ONIMAI * 10, 12, 1420),
         TOUGEN: episodes(TOUGEN * 10, 12, 1420),
         9: episodes(90, 12, 1420),
+        RAMUNE: episodes(RAMUNE * 10, 13, 1420),
+        RAMUNE_2: episodes(RAMUNE_2 * 10, 11, 1420),
     }
 
 
@@ -59,6 +72,10 @@ class RenamedTests(unittest.TestCase):
         names = {"BVtougen": ["战斗", "桃源暗鬼 第二季"]}
         found = report(RENAMED_ROW, names=names).candidates
         self.assertEqual([(c.sid, c.sort) for c in found], [(TOUGEN, 11)])
+
+    def test_part_two_matches_the_second_cour_not_the_first(self) -> None:
+        ramune = row("〖弹珠汽水瓶里的千岁同学 Part2〗第9话", "", 1600, 1719, bvid="BVramune", cid=9)
+        self.assertEqual([c.sid for c in report(ramune).candidates], [RAMUNE_2])
 
     def test_short_generic_tags_do_not_match(self) -> None:
         self.assertEqual(report(RENAMED_ROW, names={"BVtougen": ["战斗"]}).candidates, [])
