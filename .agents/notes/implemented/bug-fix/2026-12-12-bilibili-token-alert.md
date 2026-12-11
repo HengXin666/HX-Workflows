@@ -1,0 +1,33 @@
+# Agent Note: B 站任务失败告警
+
+Status: implemented
+
+Decision-ID: bilibili-token-alert
+
+## Code
+
+- `bilibili-api/bilibili_api/alert.py`
+- `bilibili-api/tests/test_alert.py`
+
+## Problem
+
+`B站 Token 每日保活` 在 B 站返回 `账号未登录` 时打印 "保留现有 token" 后以 0 退出, job 一直是绿的, token 失效没人知道 (HX-Workflows#17). 打印的剩余天数直接用 `expires_in`, 那是写入时的值, 永远显示 180 天; `BiliTokenManager._should_refresh` 也用它判断, 所以自动刷新从不触发
+
+## Decision
+
+刷新失败时用现有 token 调 `x/web-interface/nav`, code 不是 0 就以 1 退出; 剩余时间按 `saved_at + expires_in - now` 推算, 自动刷新也按它判断
+
+失败告警做成组合 Action `.github/actions/bilibili-alert`, 保活和之后的观看同步共用: 失败时在本仓库保证只有一个带任务标签 (如 `alert:bilibili-token`) 的开启 issue, 没有就新建, 然后追加一条 @HengXin666 的评论 (错误行和运行链接), 再用 `emall/send_alert.py` 发一封纯文本邮件; 成功时如有开启的告警 issue, 评论已恢复并关闭. 同样的错误 (去掉数字后哈希相同) 20 小时内只通知一次, 避免每 2 小时一次的任务刷屏. issue 用工作流自带的 `GITHUB_TOKEN`, 邮件沿用 `SMTP_*`, 不加新 secret
+
+GitHub 调用放在 `bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用
+
+## Alternatives considered
+
+- 什么都不做 / 复用现有: 继续打印 "保留现有 token" 并返回 0 最省事, 但这正是 token 失效两周没人发现的原因
+- 只让 job 变红, 靠 GitHub 的失败通知: 改动最小, 但通知会混在其他仓库的邮件里, 用户要求在 issue 里 @ 他并发邮件
+- 每次失败新开一个 issue: 实现更简单, 但用户明确只要一个开启的 issue, 增量评论
+- 用第三方发信 Action: 少写 SMTP 代码, 但要在 YAML 里拼正文, 也无法单测; emall 已是共享发信组件
+
+## Consequences
+
+token 失效后保活任务每天红一次, issue 每 20 小时最多多一条评论和一封邮件, 用户重新扫码后下一次成功运行自动关闭 issue. 告警 issue 需要工作流有 `issues: write` 权限. `emall/send_alert.py` 从 `send_tg_report.py` 导入 `load_mail_config`, 两者共享同一套 SMTP 配置
