@@ -1,0 +1,20 @@
+# Thresholds and filters for turning watch history into confirmation lines
+
+[thresholds]
+# watched seconds summed over all uploads of an episode, divided by the bgm episode length
+check = 0.8
+list = 0.4
+# official episodes use bilibili's own progress / duration
+pgc_check = 0.85
+fallback_episode_seconds = 1440
+# shorter rows are clips, shorts or trailers
+min_sample_seconds = 300
+
+[reject]
+# substrings that mark recaps, compilations, music and clips
+keywords = ["解说", "全集", "合集", "盘点", "混剪", "剪辑", "杂谈", "音乐", "歌曲", "名场面", "片段", "看点", "分钟看完", "一口气看完", "速看", "预告", "翻唱", "手书", "reaction", "反应"]
+# ASCII words matched as whole words
+words = ["OP", "ED", "NCOP", "NCED", "MAD", "AMV", "PV", "CM", "MMD"]
+tags = ["动漫杂谈", "影视杂谈", "影视剪辑", "搞笑", "音乐综合", "MAD·AMV", "鬼畜剧场", "鬼畜调教", "翻唱", "演奏", "手书", "MMD·3D"]
+# pgc show_title prefixes that mark clips of an episode
+pgc_clip_prefixes = ["出自", "精彩", "PV", "预告", "看点", "竖屏"]
