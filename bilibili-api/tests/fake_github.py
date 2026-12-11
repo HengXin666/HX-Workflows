@@ -65,8 +65,9 @@ class FakeGitHub:
             known.add(body["name"])
             return httpx.Response(201, json=body)
         if rest == "issues" and request.method == "GET":
-            label = request.url.params["labels"]
-            return httpx.Response(200, json=[i.to_json(repo) for i in self.open_issues(repo, label)])
+            label, state = request.url.params["labels"], request.url.params["state"]
+            found = [i for i in self.issues.get(repo, []) if i.state == state and label in i.labels]
+            return httpx.Response(200, json=[i.to_json(repo) for i in found])
         if rest == "issues" and request.method == "POST":
             issue = self.add_issue(repo, body["title"], body["body"], body.get("labels", []))
             return httpx.Response(201, json=issue.to_json(repo))

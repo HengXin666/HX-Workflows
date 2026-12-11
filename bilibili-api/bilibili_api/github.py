@@ -71,6 +71,11 @@ class GitHub:
         raw = self._request("GET", f"/repos/{repo}/issues", params=params).json()
         return [Issue.parse(item) for item in raw if "pull_request" not in item]
 
+    def closed_issues(self, repo: str, label: str) -> list[Issue]:
+        params = {"state": "closed", "labels": label, "per_page": 100}
+        raw = self._request("GET", f"/repos/{repo}/issues", params=params).json()
+        return [Issue.parse(item) for item in raw if "pull_request" not in item]
+
     def create_issue(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         payload = {"title": title, "body": body, "labels": labels}
         return Issue.parse(self._request("POST", f"/repos/{repo}/issues", json=payload).json())
