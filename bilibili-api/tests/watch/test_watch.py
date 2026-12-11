@@ -124,6 +124,9 @@ class FakeBgm:
         assert username == "heng_xin"
         return self.collections.get(subject_id)
 
+    def subject(self, subject_id: int) -> dict:
+        return next(s for s in self.subjects.values() if s["id"] == subject_id)
+
 
 # live bgm collections; the record above says NIA is at 6 but bgm is the source of truth
 LIVE = {NIA: {"type": WATCHING, "ep_status": 6}, ANBU: {"type": WATCHING, "ep_status": 5}}
