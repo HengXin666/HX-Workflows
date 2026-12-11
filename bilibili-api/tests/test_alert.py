@@ -49,7 +49,15 @@ class AlertIssueTests(unittest.TestCase):
         outcome = raise_alert(fake.client(), REPO, LABEL, failure("❌ 剩余 2 天"), now=NOW)
         self.assertFalse(outcome.notified)
         late = datetime(2026, 12, 13, 1, 0, tzinfo=UTC)
-        self.assertTrue(raise_alert(fake.client(), REPO, LABEL, failure(), now=late).notified)
+        self.assertTrue(raise_alert(fake.client(), REPO, LABEL, failure("❌ 剩余 1 天"), now=late).notified)
+
+    def test_marker_in_a_user_comment_does_not_silence_alerts(self) -> None:
+        fake = FakeGitHub()
+        raise_alert(fake.client(), REPO, LABEL, failure(), now=NOW)
+        [issue] = fake.open_issues(REPO, LABEL)
+        issue.comments.append({**issue.comments[0], "user": {"type": "User"}})
+        issue.comments[0]["user"] = {"type": "User"}
+        self.assertTrue(raise_alert(fake.client(), REPO, LABEL, failure(), now=NOW).notified)
 
     def test_recovery_comments_and_closes_the_alert(self) -> None:
         fake = FakeGitHub()

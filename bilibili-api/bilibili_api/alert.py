@@ -44,7 +44,7 @@ def error_from_log(text: str) -> str:
 
 def _recently_notified(gh: GitHub, repo: str, issue: Issue, failure: Failure, now: datetime) -> bool:
     for comment in reversed(gh.last_comments(issue, repo)):
-        found = MARKER.search(comment.body)
+        found = MARKER.search(comment.body) if comment.by_bot else None
         if not found:
             continue
         created = datetime.fromisoformat(comment.created_at)

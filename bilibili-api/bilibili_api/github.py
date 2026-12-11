@@ -41,11 +41,12 @@ class Issue:
 class Comment:
     body: str
     created_at: str
+    by_bot: bool
 
 
 class GitHub:
     def __init__(self, token: str, client: httpx.Client | None = None) -> None:
-        self._client = client or httpx.Client(timeout=30)
+        self._client = client or httpx.Client(timeout=30, transport=httpx.HTTPTransport(retries=2))
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -87,7 +88,10 @@ class GitHub:
         page = math.ceil(issue.comments / 100)
         params = {"per_page": 100, "page": page}
         raw = self._request("GET", f"/repos/{repo}/issues/{issue.number}/comments", params=params).json()
-        return [Comment(item.get("body") or "", item.get("created_at", "")) for item in raw]
+        return [
+            Comment(item.get("body") or "", item.get("created_at", ""), (item.get("user") or {}).get("type") == "Bot")
+            for item in raw
+        ]
 
     def ensure_label(self, repo: str, name: str, color: str, description: str) -> None:
         payload = {"name": name, "color": color, "description": description}

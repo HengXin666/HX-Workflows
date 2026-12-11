@@ -14,8 +14,11 @@ def main() -> int:
     try:
         t = mgr.get_token()
     except RuntimeError as e:
-        print(f"❌ 读取 Token 失败: {e}")
-        return 1
+        if not mgr.is_logged_in():
+            print(f"❌ 读取 Token 失败: {e}")
+            return 1
+        print(f"⚠️ 自动刷新失败, 现有 token 仍能登录, 保留: {e}")
+        return 0
 
     print(f"👤 {t['uname']} (UID: {t['mid']})")
     print(f"⏳ 刷新前剩余: {_days(mgr.remaining_seconds())}")

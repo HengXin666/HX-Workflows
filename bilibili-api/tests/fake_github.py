@@ -73,7 +73,7 @@ class FakeGitHub:
         if m2 := re.fullmatch(r"issues/(\d+)(/comments)?", rest):
             issue = self.issues[repo][int(m2.group(1)) - 1]
             if m2.group(2) and request.method == "POST":
-                issue.comments.append({"body": body["body"], "created_at": self.now})
+                issue.comments.append({"body": body["body"], "created_at": self.now, "user": {"type": "Bot"}})
                 return httpx.Response(201, json={})
             if m2.group(2):
                 page = int(request.url.params.get("page", "1"))

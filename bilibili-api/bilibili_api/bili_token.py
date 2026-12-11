@@ -203,6 +203,8 @@ class BiliTokenManager:
                 "mid": ti.get("mid", self._data.get("mid")),
                 "uname": self._data.get("uname"),
                 "expires_in": self._normalize_expires(ti.get("expires_in", 0)),
+                # 时间戳形式的 expires_in 已换算成从现在起的剩余秒数
+                "saved_at": int(time.time()) if ti.get("expires_in", 0) > 1_000_000_000 else self._data.get("saved_at"),
             }
 
     def _save_to_db(self):

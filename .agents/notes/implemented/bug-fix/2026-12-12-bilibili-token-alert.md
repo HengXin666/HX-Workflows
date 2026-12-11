@@ -17,9 +17,9 @@ Decision-ID: bilibili-token-alert
 
 刷新失败时用现有 token 调 `x/web-interface/nav`, code 不是 0 就以 1 退出; 剩余时间按 `saved_at + expires_in - now` 推算, 自动刷新也按它判断
 
-失败告警做成组合 Action `.github/actions/bilibili-alert`, 保活和之后的观看同步共用: 失败时在本仓库保证只有一个带任务标签 (如 `alert:bilibili-token`) 的开启 issue, 没有就新建, 然后追加一条 @HengXin666 的评论 (错误行和运行链接), 再用 `emall/send_alert.py` 发一封纯文本邮件; 成功时如有开启的告警 issue, 评论已恢复并关闭. 同样的错误 (去掉数字后哈希相同) 20 小时内只通知一次, 避免每 2 小时一次的任务刷屏. issue 用工作流自带的 `GITHUB_TOKEN`, 邮件沿用 `SMTP_*`, 不加新 secret
+失败告警做成组合 Action `.github/actions/bilibili-alert`, 保活和之后的观看同步共用: 失败时在本仓库保证只有一个带任务标签 (如 `alert:bilibili-token`) 的开启 issue, 没有就新建, 然后追加一条 @HengXin666 的评论 (错误行和运行链接), 再用 `emall/send_alert.py` 发一封纯文本邮件; 成功时如有开启的告警 issue, 评论已恢复并关闭. 同样的错误 (去掉数字后哈希相同) 20 小时内只通知一次, 只认 bot 自己评论里的标记, 避免每 2 小时一次的任务刷屏. issue 用工作流自带的 `GITHUB_TOKEN`, 邮件沿用 `SMTP_*`, 不加新 secret
 
-GitHub 调用放在 `bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用
+GitHub 调用放在 `bilibili-api/bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用
 
 ## Alternatives considered
 
