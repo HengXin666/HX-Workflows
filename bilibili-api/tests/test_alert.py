@@ -78,6 +78,8 @@ class FakeManager:
         self.saved_days_ago = saved_days_ago
 
     def get_token(self) -> dict:
+        if self.saved_days_ago >= 180 and self.refresh_error:
+            raise RuntimeError(self.refresh_error)
         return {"uname": "hx", "mid": 1, "expires_in": 180 * 86400}
 
     def remaining_seconds(self) -> int:
@@ -102,6 +104,12 @@ class RefreshExitTests(unittest.TestCase):
 
     def test_refresh_failure_with_working_token_keeps_it(self) -> None:
         self.assertEqual(self.run_main(FakeManager("刷新 Token 失败: 频繁", logged_in=True)), 0)
+
+    def test_expired_token_that_fails_to_refresh_fails_the_job(self) -> None:
+        self.assertEqual(self.run_main(FakeManager("账号未登录", logged_in=False, saved_days_ago=181)), 1)
+
+    def test_expired_token_that_still_logs_in_is_kept(self) -> None:
+        self.assertEqual(self.run_main(FakeManager("频繁", logged_in=True, saved_days_ago=181)), 0)
 
     def test_success_exits_zero(self) -> None:
         self.assertEqual(self.run_main(FakeManager(None, logged_in=False)), 0)
