@@ -60,5 +60,6 @@ def merge_body(body: str | None, candidates: list[EpisodeCandidate]) -> tuple[st
     merged = LINE.sub(patch, body) if body else HEADER + "\n"
     added = [render_line(c, c.verdict is Verdict.CHECKED) for key, c in fresh.items() if key not in existing]
     if added:
-        merged = merged.rstrip("\n") + "\n" + "\n".join(added) + "\n"
+        base = merged.rstrip("\n") + "\n" if body else merged
+        merged = base + "\n".join(added) + "\n"
     return merged, len(existing) + len(added)
