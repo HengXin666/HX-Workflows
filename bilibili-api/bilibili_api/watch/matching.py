@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 import httpx
@@ -59,6 +60,8 @@ class Bgm(Protocol):
 
     def collection(self, username: str, subject_id: int) -> dict[str, Any] | None: ...
 
+    def subject(self, subject_id: int) -> dict[str, Any]: ...
+
 
 class BgmClient:
     def __init__(self, client: httpx.Client | None = None) -> None:
@@ -88,6 +91,11 @@ class BgmClient:
         resp.raise_for_status()
         return resp.json()
 
+    def subject(self, subject_id: int) -> dict[str, Any]:
+        resp = self._client.get(f"{BGM_API}/v0/subjects/{subject_id}")
+        resp.raise_for_status()
+        return resp.json()
+
 
 def _aliases(raw: dict[str, Any]) -> list[str]:
     out = []
@@ -107,10 +115,11 @@ def _episodes(raw: list[dict[str, Any]]) -> tuple[Episode, ...]:
 
 
 class Catalog:
-    """The user's own record first, bgm search second; results are cached per name and subject"""
+    """Aliases from config first, then the user's own record, then bgm search; results are cached per name and subject"""
 
-    def __init__(self, record: list[dict[str, Any]], bgm: Bgm) -> None:
+    def __init__(self, record: list[dict[str, Any]], bgm: Bgm, aliases: dict[str, int] | None = None) -> None:
         self._bgm = bgm
+        self._aliases = {normalize(name): sid for name, sid in (aliases or {}).items()}
         self._subjects: list[Subject] = []
         self._episodes: dict[int, tuple[Episode, ...]] = {}
         self._matches: dict[str, Subject | None] = {}
@@ -128,7 +137,23 @@ class Catalog:
             self._matches[query] = self._resolve(name, query)
         return self._matches[query]
 
+    def match_any(self, names: Iterable[str]) -> Subject | None:
+        """First of several loose names (video tags, season titles) that matches; short ones only through an alias"""
+        for name in names:
+            query = normalize(name)
+            if (query in self._aliases or len(query) >= MIN_CONTAINED) and (subject := self.match(name)):
+                return subject
+        return None
+
+    def _alias(self, sid: int) -> Subject:
+        if known := next((s for s in self._subjects if s.id == sid), None):
+            return known
+        raw = self._bgm.subject(sid)
+        return Subject(sid, raw.get("name_cn") or raw["name"], ())
+
     def _resolve(self, name: str, query: str) -> Subject | None:
+        if query in self._aliases:
+            return self._alias(self._aliases[query])
         score, subject = _best(query, self._subjects)
         if score == EXACT:
             return subject

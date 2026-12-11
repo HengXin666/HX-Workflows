@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..github import GitHub
-from .issue import CONFIRMED_LABEL, LABEL, merge_body, parse_lines, title
-from .models import EpisodeCandidate, EpisodeKey
+from .issue import CONFIRMED_LABEL, LABEL, merge_body, parse_lines, parse_unmatched, title
+from .models import EpisodeCandidate, EpisodeKey, Unmatched
 
 ANIME_REPO = "HengXin666/HXLoLi-ANiMe"
 DECISIONS_DIR = "data/bili-watch"
@@ -40,6 +40,11 @@ def dismissed_keys(gh: GitHub, repo: str = ANIME_REPO) -> set[EpisodeKey]:
     return {key for issue in gh.closed_issues(repo, LABEL) for key in parse_lines(issue.body)}
 
 
+def seen_unmatched(gh: GitHub, repo: str = ANIME_REPO) -> set[tuple[str, int]]:
+    """Unmatched uploads a closed issue already showed; they are not shown again"""
+    return {key for issue in gh.closed_issues(repo, LABEL) for key in parse_unmatched(issue.body)}
+
+
 @dataclass(frozen=True)
 class PublishResult:
     action: str
@@ -54,6 +59,7 @@ def publish(
     dry_run: bool,
     drop: frozenset[EpisodeKey] = frozenset(),
     repo: str = ANIME_REPO,
+    unmatched: list[Unmatched] | None = None,
 ) -> PublishResult:
     """drop names rows to take out of the open issue because bgm or the archive already accounts for them"""
     open_issues = gh.open_issues(repo, LABEL)
@@ -61,9 +67,9 @@ def publish(
         frozen = next(issue for issue in open_issues if CONFIRMED_LABEL in issue.labels)
         return PublishResult("frozen", frozen.title, frozen.body, frozen.number)
     issue = min(open_issues, key=lambda i: i.number, default=None)
-    body, count = merge_body(issue.body if issue else None, candidates, drop)
-    new_title = title(count)
-    if count == 0 and issue is None:
+    body, count = merge_body(issue.body if issue else None, candidates, drop, unmatched)
+    new_title = title(count, len(unmatched or []))
+    if count == 0 and not unmatched and issue is None:
         return PublishResult("empty", new_title, body)
     if issue and issue.body == body and issue.title == new_title:
         return PublishResult("unchanged", new_title, body, issue.number)

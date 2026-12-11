@@ -65,6 +65,7 @@ class Ledger:
 
     high_water: int = 0
     samples: dict[SampleKey, WatchSample] = field(default_factory=dict)
+    video_names: dict[str, list[str]] = field(default_factory=dict)
 
     def add(self, sample: WatchSample) -> None:
         self.high_water = max(self.high_water, sample.view_at)
@@ -74,11 +75,16 @@ class Ledger:
 
     def to_json(self) -> dict[str, Any]:
         rows = sorted(self.samples.values(), key=lambda s: s.view_at, reverse=True)
-        return {"version": 1, "high_water": self.high_water, "samples": [asdict(s) for s in rows]}
+        return {
+            "version": 1,
+            "high_water": self.high_water,
+            "samples": [asdict(s) for s in rows],
+            "video_names": self.video_names,
+        }
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> Ledger:
-        ledger = cls(high_water=int(raw.get("high_water", 0)))
+        ledger = cls(high_water=int(raw.get("high_water", 0)), video_names=dict(raw.get("video_names", {})))
         for row in raw.get("samples", []):
             sample = WatchSample(**row)
             ledger.samples[sample.key] = sample
@@ -89,6 +95,19 @@ class Ledger:
 class ParsedTitle:
     name: str
     number: int
+
+
+@dataclass(frozen=True)
+class Unmatched:
+    """An episode-like upload no bgm subject was found for; listed in the issue for the user to see, never written"""
+
+    name: str
+    number: int
+    title: str
+    video: str
+    page: int
+    author: str
+    seconds: int
 
 
 @dataclass(frozen=True)

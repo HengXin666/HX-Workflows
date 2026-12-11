@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -23,13 +24,13 @@ RENAMED_ROW = row("〖桃源暗嘿 第二季〗第11话", "", 1600, 1691, bvid="
 
 
 class RenamedBgm(FakeBgm):
-    subjects = {
+    subjects: ClassVar[dict[str, dict]] = {
         **FakeBgm.subjects,
         "别当欧尼酱了": {"id": ONIMAI, "name": "お兄ちゃんはおしまい！", "name_cn": "别当欧尼酱了！"},
         "桃源暗鬼 第二季": {"id": TOUGEN, "name": "桃源暗鬼 第2期", "name_cn": "桃源暗鬼 第二季"},
         "战斗": {"id": 9, "name": "战斗", "name_cn": "战斗"},
     }
-    episode_lists = {
+    episode_lists: ClassVar[dict[int, list[dict]]] = {
         **FakeBgm.episode_lists,
         ONIMAI: episodes(ONIMAI * 10, 12, 1420),
         TOUGEN: episodes(TOUGEN * 10, 12, 1420),

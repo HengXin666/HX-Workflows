@@ -5,12 +5,24 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .models import EpisodeCandidate, EpisodeKey, Verdict
+from .models import EpisodeCandidate, EpisodeKey, Unmatched, Verdict
 
 LABEL = "flow:bili-watch"
 CONFIRMED_LABEL = "state:待合入"
 LINE = re.compile(r"^- \[(?P<mark>[ xX])\] <!-- bili-watch sid=(?P<sid>\d+) ep=(?P<ep>\d+) -->.*$", re.MULTILINE)
 ROW = re.compile(LINE.pattern + r"(?:\n|\Z)", re.MULTILINE)
+# ANiMe reads only LINE rows, so this section carries no machine fields and is rebuilt on every run
+UNMATCHED_START = "<!-- bili-watch-unmatched:start -->"
+UNMATCHED_END = "<!-- bili-watch-unmatched:end -->"
+UNMATCHED_SECTION = re.compile(
+    r"\n*" + re.escape(UNMATCHED_START) + r".*?" + re.escape(UNMATCHED_END) + r"\n*", re.DOTALL
+)
+UNMATCHED_LINE = re.compile(r"^- \[[ xX]\] 未匹配 · .* · (?P<video>\S+) P(?P<page>\d+)(?: .*)?$", re.MULTILINE)
+UNMATCHED_HEAD = (
+    "### 未匹配\n\n"
+    "像正片但没找到 bgm 条目, 不会写入; 改了名的番可以在 HX-Workflows "
+    "`bilibili-api/bilibili_api/watch/config.toml` 的 `[aliases]` 加一行\n"
+)
 HEADER = (
     "B 站观看记录匹配到的番剧集数, 勾选的会写入 bgm.tv 的收藏进度\n\n"
     "核对后取消误判的勾, 再打上 `state:待合入` 标签确认; 采集端只会追加新行和更新观看时长, 不改勾选\n"
@@ -45,14 +57,27 @@ def render_line(c: EpisodeCandidate, checked: bool) -> str:
     )
 
 
-def title(count: int) -> str:
-    return f"B 站观看确认 ({count} 集)"
+def title(count: int, unmatched: int = 0) -> str:
+    return f"B 站观看确认 ({count} 集" + (f", {unmatched} 个未匹配)" if unmatched else ")")
+
+
+def render_unmatched(u: Unmatched) -> str:
+    return f"- [ ] 未匹配 · {u.title} · 第{u.number}话 {_clock(u.seconds)} · {u.video} P{u.page} {u.author}".rstrip()
+
+
+def parse_unmatched(body: str) -> set[tuple[str, int]]:
+    return {(m["video"], int(m["page"])) for m in UNMATCHED_LINE.finditer(body or "")}
 
 
 def merge_body(
-    body: str | None, candidates: list[EpisodeCandidate], drop: set[EpisodeKey] | frozenset[EpisodeKey] = frozenset()
+    body: str | None,
+    candidates: list[EpisodeCandidate],
+    drop: set[EpisodeKey] | frozenset[EpisodeKey] = frozenset(),
+    unmatched: list[Unmatched] | None = None,
 ) -> tuple[str, int]:
-    """Rows already in the body get new numbers and keep the user's checkbox; rows in drop go away; other text is kept; new rows go last"""
+    """Rows already in the body get new numbers and keep the user's checkbox; rows in drop go away; other text is kept; new rows go last, then the unmatched section"""
+    if body and UNMATCHED_START in body:
+        body = UNMATCHED_SECTION.sub("\n", body).rstrip("\n") + "\n"
     existing = parse_lines(body or "")
     fresh = {c.key: c for c in candidates}
 
@@ -67,4 +92,7 @@ def merge_body(
     if added:
         base = merged.rstrip("\n") + "\n" if body else merged
         merged = base + "\n".join(added) + "\n"
+    if unmatched:
+        rows = "\n".join(render_unmatched(u) for u in unmatched)
+        merged = f"{merged.rstrip(chr(10))}\n\n{UNMATCHED_START}\n{UNMATCHED_HEAD}\n{rows}\n{UNMATCHED_END}\n"
     return merged, len(parse_lines(merged))

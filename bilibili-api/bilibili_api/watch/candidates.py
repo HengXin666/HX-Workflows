@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from .config import WatchConfig
 from .matching import Catalog
-from .models import Episode, EpisodeCandidate, EpisodeKey, Progress, SourceRef, Subject, Verdict, WatchSample
+from .models import Episode, EpisodeCandidate, EpisodeKey, Progress, SourceRef, Subject, Unmatched, Verdict, WatchSample
 from .titles import parse_episode
 
 
@@ -16,13 +16,6 @@ class _Group:
     subject: Subject
     episode: Episode
     samples: list[WatchSample] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class Unmatched:
-    name: str
-    number: int
-    title: str
 
 
 @dataclass(frozen=True)
@@ -53,8 +46,9 @@ def build_candidates(
     config: WatchConfig,
     decided: set[EpisodeKey],
     progress: Callable[[int], Progress],
+    video_names: Callable[[WatchSample], Iterable[str]] = lambda _: (),
 ) -> CandidateReport:
-    """settled holds watched episodes that bgm or the archive already account for"""
+    """settled holds watched episodes that bgm or the archive already account for; video_names is asked only when the title does not match"""
     groups: dict[EpisodeKey, _Group] = {}
     settled: set[EpisodeKey] = set()
     unmatched: dict[tuple[str, int], Unmatched] = {}
@@ -62,10 +56,13 @@ def build_candidates(
         parsed = parse_episode(sample, config)
         if parsed is None:
             continue
-        subject = catalog.match(parsed.name)
+        subject = catalog.match(parsed.name) or catalog.match_any(video_names(sample))
         episode = catalog.episode(subject, parsed.number) if subject else None
         if subject is None or episode is None:
-            unmatched.setdefault((parsed.name, parsed.number), Unmatched(parsed.name, parsed.number, sample.title))
+            found = Unmatched(
+                parsed.name, parsed.number, sample.title, sample.key[0], sample.page, sample.author, sample.duration
+            )
+            unmatched.setdefault((parsed.name, parsed.number), found)
             continue
         key = (subject.id, episode.id)
         if key in decided or progress(subject.id).counts(episode.sort):
