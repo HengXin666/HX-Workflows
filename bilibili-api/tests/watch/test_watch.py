@@ -9,10 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from bilibili_api.watch.candidates import build_candidates
 from bilibili_api.watch.config import load_config
+from bilibili_api.watch.history import collect
 from bilibili_api.watch.issue import LABEL, parse_lines
 from bilibili_api.watch.matching import Catalog
 from bilibili_api.watch.models import Ledger, WatchSample
-from bilibili_api.watch.publish import ANIME_REPO, decided_keys, publish
+from bilibili_api.watch.publish import ANIME_REPO, decided_keys, dismissed_keys, publish
+from bilibili_api.watch.titles import parse_episode
 from tests.fake_github import FakeGitHub
 
 NIA, NIA_EP9, NIA_EP10 = 624085, 1737860, 1737861
@@ -95,10 +97,12 @@ class FakeBgm:
         "我要招架一切": {"id": 3, "name": "x", "name_cn": "我要招架一切"},
         "无职转生": {"id": 4, "name": "y", "name_cn": "无职转生"},
         "碧蓝航线": {"id": 6, "name": "アズールレーン THE ANIMATION", "name_cn": "碧蓝航线 THE ANIMATION"},
+        "魔法禁书目录": {"id": 7, "name": "とある魔術の禁書目録", "name_cn": "魔法禁书目录"},
         "憨豆先生": {"id": 5, "name": "Mr. Bean: The Animated Series", "name_cn": "憨豆先生动画版 第一季"},
     }
     episode_lists: ClassVar[dict[int, list[dict]]] = {
         6: episodes(6000, 12, 1440),
+        7: episodes(7000, 24, 1440),
         KAKE: episodes(KAKE_EP10 - 10, 12, 1440),
         AHO: episodes(AHO_EP12 - 12, 12, 720),
     }
@@ -125,7 +129,7 @@ def published_lines(*rows, gh: FakeGitHub | None = None):
 
 
 class CandidateTests(unittest.TestCase):
-    def test_upload_watched_past_episode_length_is_listed_checked(self) -> None:
+    def test_padded_upload_watched_to_episode_length_is_listed_checked(self) -> None:
         result, lines = published_lines(NIA_10)
         self.assertTrue(lines[(NIA, NIA_EP10)].checked)
         self.assertIn("第10话 · 观看 23:59 / 正片 24:00 (100%) · BVnia10 P1 晓月の诗", lines[(NIA, NIA_EP10)].text)
@@ -134,8 +138,10 @@ class CandidateTests(unittest.TestCase):
     def test_recap_music_and_supercut_are_not_listed(self) -> None:
         self.assertEqual(candidates(RECAP, MUSIC, SUPERCUT), {})
 
-    def test_multi_part_upload_maps_page_to_episode(self) -> None:
+    def test_multi_part_upload_maps_part_or_page_to_episode(self) -> None:
         self.assertIn((KAKE, KAKE_EP10), candidates(KAKE_10))
+        unnamed = row("【4K超清】赌股求败 1-10话", "", 1329, 1810, bvid="BVkake", cid=110, page=10, videos=10)
+        self.assertIn((KAKE, KAKE_EP10), candidates(unnamed))
 
     def test_official_episode_matches_by_show_title(self) -> None:
         _, lines = published_lines(AHO_12)
@@ -147,6 +153,34 @@ class CandidateTests(unittest.TestCase):
             "碧蓝航线", "", 1300, 1431, bvid="", cid=4, author="", business="pgc", epid=2, show_title="第4话 樱华"
         )
         self.assertIn((6, 6004), candidates(azur))
+
+    def test_explicit_season_one_matches_the_base_subject(self) -> None:
+        index = row(
+            "魔法禁书目录 第一季",
+            "",
+            1300,
+            1421,
+            bvid="",
+            cid=19,
+            author="",
+            business="pgc",
+            epid=3,
+            show_title="第19话",
+        )
+        sequel = row(
+            "魔法禁书目录 第二季",
+            "",
+            1300,
+            1421,
+            bvid="",
+            cid=20,
+            author="",
+            business="pgc",
+            epid=4,
+            show_title="第19话",
+        )
+        self.assertIn((7, 7019), candidates(index))
+        self.assertEqual(candidates(sequel), {})
 
     def test_loose_name_overlap_is_not_a_match(self) -> None:
         bean = row("憨豆先生", "", 1173, 1513, bvid="", cid=9, author="", business="pgc", epid=1, show_title="第9集")
@@ -163,6 +197,13 @@ class CandidateTests(unittest.TestCase):
         brief = row("【4K超清】某暗部的少女共栖 第8话", "08", 400, 1848, bvid="BVanbu8", cid=8)
         self.assertEqual(candidates(half)[(ANBU, ANBU_EP8)].verdict.value, "unchecked")
         self.assertEqual(candidates(brief), {})
+
+    def test_skipped_rows_still_move_the_history_cursor(self) -> None:
+        ledger = Ledger()
+        newest = {**SUPERCUT, "view_at": 1_797_100_000}
+        collect(ledger, iter([newest, ANBU_8]), lambda s: parse_episode(s, load_config()) is not None)
+        self.assertEqual(ledger.high_water, 1_797_100_000)
+        self.assertEqual(len(ledger.samples), 1)
 
     def test_ledger_keeps_the_furthest_progress_of_a_page(self) -> None:
         early = row("【4K超清】某暗部的少女共栖 第8话", "08", 300, 1848, bvid="BVanbu8", cid=8)
@@ -198,6 +239,22 @@ class IssueTests(unittest.TestCase):
         }
         decided = decided_keys(gh.client())
         self.assertEqual(candidates(NIA_10, ANBU_8, NIA_9, decided=decided).keys(), {(NIA, NIA_EP9)})
+
+    def test_user_notes_in_the_issue_survive_updates(self) -> None:
+        gh = FakeGitHub()
+        published_lines(NIA_9, gh=gh)
+        issue = gh.issues[ANIME_REPO][0]
+        issue.body += "\n第 9 话是在电视上看的\n"
+        published_lines(NIA_10, gh=gh)
+        self.assertIn("第 9 话是在电视上看的", issue.body)
+        self.assertEqual(set(parse_lines(issue.body)), {(NIA, NIA_EP9), (NIA, NIA_EP10)})
+
+    def test_rows_of_a_closed_unconfirmed_issue_are_not_proposed_again(self) -> None:
+        gh = FakeGitHub()
+        published_lines(NIA_9, gh=gh)
+        gh.issues[ANIME_REPO][0].state = "closed"
+        decided = dismissed_keys(gh.client())
+        self.assertEqual(candidates(NIA_9, NIA_10, decided=decided).keys(), {(NIA, NIA_EP10)})
 
     def test_issue_waiting_for_merge_is_left_alone(self) -> None:
         gh = FakeGitHub()

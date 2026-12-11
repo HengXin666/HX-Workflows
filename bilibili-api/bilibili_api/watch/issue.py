@@ -49,13 +49,16 @@ def title(count: int) -> str:
 
 
 def merge_body(body: str | None, candidates: list[EpisodeCandidate]) -> tuple[str, int]:
-    """Existing lines keep their order and the user's checkbox; new candidates are appended"""
+    """Rows already in the body get new numbers and keep the user's checkbox; other text is kept; new rows go last"""
     existing = parse_lines(body or "")
     fresh = {c.key: c for c in candidates}
-    lines = []
-    for key, line in existing.items():
-        lines.append(render_line(fresh[key], line.checked) if key in fresh else line.text)
-    for key, c in fresh.items():
-        if key not in existing:
-            lines.append(render_line(c, c.verdict is Verdict.CHECKED))
-    return HEADER + "\n" + "\n".join(lines) + "\n", len(lines)
+
+    def patch(m: re.Match[str]) -> str:
+        key = (int(m["sid"]), int(m["ep"]))
+        return render_line(fresh[key], m["mark"] != " ") if key in fresh else m.group(0)
+
+    merged = LINE.sub(patch, body) if body else HEADER + "\n"
+    added = [render_line(c, c.verdict is Verdict.CHECKED) for key, c in fresh.items() if key not in existing]
+    if added:
+        merged = merged.rstrip("\n") + "\n" + "\n".join(added) + "\n"
+    return merged, len(existing) + len(added)

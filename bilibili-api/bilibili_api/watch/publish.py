@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..github import GitHub
-from .issue import CONFIRMED_LABEL, LABEL, merge_body, title
+from .issue import CONFIRMED_LABEL, LABEL, merge_body, parse_lines, title
 from .models import EpisodeCandidate, EpisodeKey
 
 ANIME_REPO = "HengXin666/HXLoLi-ANiMe"
@@ -21,6 +21,11 @@ def decided_keys(gh: GitHub, repo: str = ANIME_REPO) -> set[EpisodeKey]:
         for item in [*raw.get("confirmed", []), *raw.get("rejected", [])]:
             keys.add((int(item["sid"]), int(item["ep"])))
     return keys
+
+
+def dismissed_keys(gh: GitHub, repo: str = ANIME_REPO) -> set[EpisodeKey]:
+    """Rows of closed confirmation issues; closing one without confirming dismisses its rows"""
+    return {key for issue in gh.closed_issues(repo, LABEL) for key in parse_lines(issue.body)}
 
 
 @dataclass(frozen=True)

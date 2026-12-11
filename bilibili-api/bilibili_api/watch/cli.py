@@ -14,7 +14,7 @@ from .candidates import build_candidates
 from .config import load_config
 from .history import OVERLAP_SECONDS, LedgerStore, collect, fetch_history
 from .matching import BgmClient, Catalog
-from .publish import decided_keys, publish
+from .publish import decided_keys, dismissed_keys, publish
 from .titles import parse_episode
 
 RECORD_URL = "https://raw.githubusercontent.com/HengXin666/HXLoLi-ANiMe/main/data/ANiMeRecord.json"
@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
 
     record = httpx.get(args.record_url, timeout=120, follow_redirects=True).raise_for_status().json()
     gh = GitHub.from_env("ANIME_GITHUB_TOKEN")
-    report = build_candidates(ledger.samples.values(), Catalog(record, BgmClient()), config, decided_keys(gh))
+    decided = decided_keys(gh) | dismissed_keys(gh)
+    report = build_candidates(ledger.samples.values(), Catalog(record, BgmClient()), config, decided)
     print(f"候选 {len(report.candidates)} 集, 未匹配 {len(report.unmatched)} 个")
     result = publish(gh, report.candidates, args.dry_run)
     print(f"确认 issue: {result.action} {result.title}" + (f" #{result.number}" if result.number else ""))
