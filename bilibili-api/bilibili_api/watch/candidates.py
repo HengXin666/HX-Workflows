@@ -61,7 +61,7 @@ def build_candidates(
             unmatched.setdefault((parsed.name, parsed.number), Unmatched(parsed.name, parsed.number, sample.title))
             continue
         key = (subject.id, episode.id)
-        if key in decided or subject.watched_eps >= episode.sort:
+        if key in decided or 0 < episode.sort <= subject.watched_eps:
             continue
         groups.setdefault(key, _Group(subject, episode)).samples.append(sample)
 

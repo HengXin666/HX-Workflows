@@ -33,6 +33,7 @@ def fetch_history(client: httpx.Client, access_key: str, since: int) -> Iterator
             return
         c = data["data"]["cursor"]
         cursor = {"max": c["max"], "view_at": c["view_at"], "business": c["business"]}
+    print(f"⚠️ 历史读到 {MAX_PAGES} 页上限, 更早的记录这次没读")
 
 
 def collect(ledger: Ledger, rows: Iterator[dict[str, Any]], keep: Callable[[WatchSample], bool]) -> int:
@@ -40,6 +41,7 @@ def collect(ledger: Ledger, rows: Iterator[dict[str, Any]], keep: Callable[[Watc
     count = 0
     for row in rows:
         count += 1
+        ledger.high_water = max(ledger.high_water, int(row.get("view_at") or 0))
         sample = WatchSample.from_history(row)
         if sample and keep(sample):
             ledger.add(sample)
