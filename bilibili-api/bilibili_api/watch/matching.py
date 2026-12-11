@@ -13,10 +13,11 @@ from .models import Episode, Subject
 BGM_API = "https://api.bgm.tv"
 USER_AGENT = "HengXin666/HX-Workflows"
 MIN_CONTAINED = 4
-MIN_CONTAINED_RATIO = 0.6
 EXACT = 10_000
 NON_WORD = re.compile(r"[\W_]+", re.UNICODE)
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+# bilibili names season 1 explicitly, bgm names it without a suffix
+SEASON_ONE = frozenset({"第一季", "第1季", "第一期", "第1期"})
 
 
 def normalize(name: str) -> str:
@@ -30,8 +31,9 @@ def _best(query: str, subjects: list[Subject]) -> tuple[int, Subject | None]:
 
 
 def _covers(short: str, long: str) -> bool:
-    """Extra words are fine when they are latin decoration like THE ANIMATION, not CJK like 动画版第一季"""
-    return len(short) >= MIN_CONTAINED_RATIO * len(long) or not CJK.search(long.replace(short, "", 1))
+    """Extra words are fine when they are latin decoration like THE ANIMATION, not CJK like 动画版第一季 or 第二季"""
+    extra = long.replace(short, "", 1)
+    return extra in SEASON_ONE or not CJK.search(extra)
 
 
 def _score(query: str, names: tuple[str, ...]) -> int:
@@ -65,10 +67,15 @@ class BgmClient:
         return resp.json().get("data", [])
 
     def episodes(self, subject_id: int) -> list[dict[str, Any]]:
-        params = {"subject_id": subject_id, "type": 0, "limit": 200}
-        resp = self._client.get(f"{BGM_API}/v0/episodes", params=params)
-        resp.raise_for_status()
-        return resp.json().get("data", [])
+        out: list[dict[str, Any]] = []
+        while True:
+            params = {"subject_id": subject_id, "type": 0, "limit": 200, "offset": len(out)}
+            resp = self._client.get(f"{BGM_API}/v0/episodes", params=params)
+            resp.raise_for_status()
+            page = resp.json()
+            out += page.get("data", [])
+            if not page.get("data") or len(out) >= page.get("total", 0):
+                return out
 
 
 def _aliases(raw: dict[str, Any]) -> list[str]:

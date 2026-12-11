@@ -16,7 +16,7 @@ EPISODE_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 RANGE = re.compile(r"(\d{1,4})\s*[-~～]\s*(\d{1,4})\s*[话話集]")
 SPLIT_MARKERS = re.compile(
-    r"[(（]\s*\d\s*/\s*\d\s*[)）]|[(（【\[]\s*[上中下]\s*[)）】\]]|\s[上中下]$|\bPart\s*\d\b", re.IGNORECASE
+    r"[(（]\s*\d+\s*/\s*\d+\s*[)）]|[(（【\[]\s*[上中下]\s*[)）】\]]|\s[上中下]$|\bPart\s*\d+\b", re.IGNORECASE
 )
 TAGS = re.compile(r"【[^】]*】|\[[^\]]*\]")
 QUOTED = re.compile(r"《([^》]+)》")

@@ -43,7 +43,11 @@ def load_config(path: Path = DEFAULT_PATH) -> WatchConfig:
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     r = raw["reject"]
     words = r.get("words", [])
-    pattern = re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, words)) + r")(?![A-Za-z])") if words else None
+    pattern = (
+        re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, words)) + r")(?![A-Za-z])", re.IGNORECASE)
+        if words
+        else None
+    )
     return WatchConfig(
         thresholds=Thresholds(**raw["thresholds"]),
         reject=RejectRules(
