@@ -48,6 +48,13 @@ def collect(ledger: Ledger, rows: Iterator[dict[str, Any]], keep: Callable[[Watc
     return count
 
 
+def _cleanup(db) -> None:
+    try:
+        db.cleanup()
+    except PermissionError:
+        pass  # Windows keeps .git files locked; the data is already read or pushed
+
+
 class LedgerStore:
     def __init__(self, repo: str = DATA_REPO, branch: str = LEDGER_BRANCH) -> None:
         self._repo = repo
@@ -61,7 +68,7 @@ class LedgerStore:
             with db.open(LEDGER_KEY) as f:
                 return Ledger.from_json(f.read_json() or {})
         finally:
-            db.cleanup()
+            _cleanup(db)
 
     def save(self, ledger: Ledger) -> None:
         from hx_git_db import make_database
@@ -72,4 +79,4 @@ class LedgerStore:
                 f.write_json(ledger.to_json())
             db.push("chore: 更新 B 站观看进度")
         finally:
-            db.cleanup()
+            _cleanup(db)

@@ -41,7 +41,7 @@ def publish(gh: GitHub, candidates: list[EpisodeCandidate], dry_run: bool, repo:
     if any(CONFIRMED_LABEL in issue.labels for issue in open_issues):
         frozen = next(issue for issue in open_issues if CONFIRMED_LABEL in issue.labels)
         return PublishResult("frozen", frozen.title, frozen.body, frozen.number)
-    issue = open_issues[0] if open_issues else None
+    issue = min(open_issues, key=lambda i: i.number, default=None)
     body, count = merge_body(issue.body if issue else None, candidates)
     new_title = title(count)
     if count == 0:

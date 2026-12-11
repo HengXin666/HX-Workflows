@@ -40,7 +40,7 @@ def render_line(c: EpisodeCandidate, checked: bool) -> str:
     return (
         f"- [{'x' if checked else ' '}] <!-- bili-watch sid={c.sid} ep={c.ep} --> "
         f"{c.subject_name} 第{c.sort}话 · 观看 {_clock(c.watched)} / 正片 {_clock(c.episode_seconds)} "
-        f"({round(c.ratio * 100)}%) · {sources}"
+        f"({int(c.ratio * 100)}%) · {sources}"
     )
 
 
