@@ -9,19 +9,14 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: bilibili-token-refresh
+  cancel-in-progress: false
+
 jobs:
   refresh-token:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SMTP_HOST: ${{ secrets.SMTP_HOST }}
-      SMTP_PORT: ${{ secrets.SMTP_PORT }}
-      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-      SMTP_FROM: ${{ secrets.SMTP_FROM }}
-      SMTP_TO: ${{ secrets.SMTP_TO }}
-      SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
-      SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
 
     steps:
       - name: 检出 HX-Workflows
@@ -36,12 +31,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.HX_DATA_PAT }}
         run: |
           set -o pipefail
-          uv sync
-          uv run bilibili-token-refresh 2>&1 | tee "$RUNNER_TEMP/refresh.log"
+          { uv sync && uv run bilibili-token-refresh; } 2>&1 | tee "$RUNNER_TEMP/refresh.log"
 
       - name: 失败告警
         if: failure()
         uses: ./.github/actions/bilibili-alert
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
         with:
           status: failure
           label: alert:bilibili-token

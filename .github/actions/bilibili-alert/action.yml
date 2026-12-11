@@ -1,5 +1,5 @@
 name: B 站任务告警
-description: 失败时在本仓库保持一个告警 issue 并追加评论 @ 用户, 同时发邮件; 成功时关闭告警 issue. SMTP_* 由调用方的 job env 提供
+description: 失败时在本仓库保持一个告警 issue 并追加评论 @ 用户, 同时发邮件; 成功时关闭告警 issue. SMTP_* 由调用方在失败那一步的 env 提供
 
 inputs:
   status:
