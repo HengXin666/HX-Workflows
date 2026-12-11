@@ -21,14 +21,14 @@ ONIMAI = 378862
 TOUGEN = 500001
 RAMUNE, RAMUNE_2 = 507634, 584847
 ONIMAI_ROW = row("【4K超清】不是哥们儿 第3话", "", 1400, 1420, bvid="BVonimai", cid=3)
-RENAMED_ROW = row("〖桃源暗嘿 第二季〗第11话", "", 1600, 1691, bvid="BVtougen", cid=11)
+RENAMED_ROW = row("〖冰之城樯 第二季〗第11话", "", 1600, 1691, bvid="BVtougen", cid=11)
 
 
 class RenamedBgm(FakeBgm):
     subjects: ClassVar[dict[str, dict]] = {
         **FakeBgm.subjects,
         "别当欧尼酱了": {"id": ONIMAI, "name": "お兄ちゃんはおしまい！", "name_cn": "别当欧尼酱了！"},
-        "桃源暗鬼 第二季": {"id": TOUGEN, "name": "桃源暗鬼 第2期", "name_cn": "桃源暗鬼 第二季"},
+        "冰之城墙 第二季": {"id": TOUGEN, "name": "氷の城壁 第2期", "name_cn": "冰之城墙 第二季"},
         "战斗": {"id": 9, "name": "战斗", "name_cn": "战斗"},
         "弹珠汽水瓶里的千岁同学": {
             "id": RAMUNE,
@@ -69,7 +69,7 @@ class RenamedTests(unittest.TestCase):
 
     def test_video_names_are_tried_when_the_title_does_not_match(self) -> None:
         self.assertEqual(report(RENAMED_ROW).candidates, [])
-        names = {"BVtougen": ["战斗", "桃源暗鬼 第二季"]}
+        names = {"BVtougen": ["战斗", "冰之城墙 第二季"]}
         found = report(RENAMED_ROW, names=names).candidates
         self.assertEqual([(c.sid, c.sort) for c in found], [(TOUGEN, 11)])
 

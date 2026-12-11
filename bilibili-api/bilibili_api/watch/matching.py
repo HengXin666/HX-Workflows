@@ -19,12 +19,15 @@ EXACT = 10_000
 NON_WORD = re.compile(r"[\W_]+", re.UNICODE)
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 # bilibili names season 1 explicitly, bgm names it without a suffix
-SEASON_ONE = frozenset({"第一季", "第1季", "第一期", "第1期"})
+SEASON_ONE = frozenset({"第一季", "第1季", "第一期", "第1期", "第1部分"})
+# bilibili writes the second cour as Part2, bgm as 第2部分 or 第2クール
+COUR = re.compile(r"part\s*0*(\d+)|第\s*0*(\d+)\s*クール")
 COLLECTION_WATCHED = 2
 
 
 def normalize(name: str) -> str:
-    return NON_WORD.sub("", unicodedata.normalize("NFKC", name).lower())
+    lowered = unicodedata.normalize("NFKC", name).lower()
+    return NON_WORD.sub("", COUR.sub(lambda m: f"第{m.group(1) or m.group(2)}部分", lowered))
 
 
 def _best(query: str, subjects: list[Subject]) -> tuple[int, Subject | None]:

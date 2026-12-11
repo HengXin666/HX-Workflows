@@ -20,6 +20,11 @@ username = "heng_xin"
 # names uploaders use to dodge moderation, mapped to the bgm subject id; tried before any other match
 "不是哥们儿" = 378862  # 别当欧尼酱了！
 "不是哥们" = 378862
+# 晓月の诗 names these by season while bgm names them by arc or spells them differently
+"桃源暗鬼 第二季" = 617948  # 桃源暗鬼 ～日光・华严之泷篇～
+"侦探已死 第二季" = 393010  # 侦探已经死了。 第二季
+"归还者的魔法要特別 第二季" = 471844  # 归还者的魔法要特别 第二季
+"恶女不才" = 545008  # 恶女不才，请多关照 ～雏宫蝶鼠换身传～
 
 [reject]
 # substrings that mark recaps, compilations, music and clips
