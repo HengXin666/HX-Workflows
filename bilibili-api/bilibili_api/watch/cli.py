@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
         rows = fetch_history(client, token["access_token"], ledger.high_water - OVERLAP_SECONDS)
         read = collect(ledger, rows, lambda s: parse_episode(s, config) is not None)
         print(f"读取历史 {read} 条, 进度表 {len(ledger.samples)} 条")
-        names = VideoNames(client, ledger.video_names)
+        names = VideoNames(client, ledger.video_names, token["access_token"])
         report = build_candidates(ledger.samples.values(), catalog, config, decided, progress, names)
     if not args.dry_run:
         store.save(ledger)
