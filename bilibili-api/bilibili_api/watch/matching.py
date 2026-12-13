@@ -149,7 +149,7 @@ def _reason(e: httpx.HTTPError) -> str:
 
 class Catalog:
     """Aliases from config first, then the user's own record, then bgm search; results are cached per name and subject;
-    A lookup bgm fails to answer raises SkippedLookup and is not cached as no match"""
+    A bgm lookup that fails raises SkippedLookup instead of caching no match; once search fails it is not tried again this run"""
 
     def __init__(self, record: list[dict[str, Any]], bgm: Bgm, aliases: dict[str, int] | None = None) -> None:
         self._bgm = bgm
@@ -157,7 +157,7 @@ class Catalog:
         self._subjects: list[Subject] = []
         self._episodes: dict[int, tuple[Episode, ...]] = {}
         self._matches: dict[str, Subject | None] = {}
-        self._failed: set[str | int] = set()
+        self._failed: set[str] = set()
         for entry in record:
             anime = entry["anime_data"]
             names = tuple(normalize(n) for n in (anime.get("name_cn"), anime.get("name")) if n)
@@ -169,19 +169,19 @@ class Catalog:
     def match(self, name: str) -> Subject | None:
         query = normalize(name)
         if query not in self._matches:
-            self._matches[query] = self._ask(query, name, lambda: self._resolve(name, query))
+            self._matches[query] = self._resolve(name, query)
         return self._matches[query]
 
-    def _ask(self, key: str | int, label: str, lookup: Callable[[], T]) -> T:
+    def _ask(self, key: str, lookup: Callable[[], T]) -> T:
         """One warning per key; a key that failed is not asked again this run"""
         if key in self._failed:
-            raise SkippedLookup(label)
+            raise SkippedLookup(key)
         try:
             return lookup()
         except httpx.HTTPError as e:
             self._failed.add(key)
-            print(f"⚠️ bgm 查询 {label} 失败 ({_reason(e)}), 本次跳过, 下次重试")
-            raise SkippedLookup(label) from e
+            print(f"⚠️ bgm {key} 失败 ({_reason(e)}), 本次运行跳过, 下次重试")
+            raise SkippedLookup(key) from e
 
     def match_any(self, names: Iterable[str]) -> Subject | None:
         """First of several loose names (video tags, season titles) that matches; short ones only through an alias"""
@@ -194,7 +194,7 @@ class Catalog:
     def _alias(self, sid: int) -> Subject:
         if known := next((s for s in self._subjects if s.id == sid), None):
             return known
-        raw = self._bgm.subject(sid)
+        raw = self._ask(f"条目 {sid}", lambda: self._bgm.subject(sid))
         return Subject(sid, raw.get("name_cn") or raw["name"], ())
 
     def _resolve(self, name: str, query: str) -> Subject | None:
@@ -204,14 +204,14 @@ class Catalog:
         if score == EXACT:
             return subject
         found = []
-        for raw in self._bgm.search(name):
+        for raw in self._ask("搜索", lambda: self._bgm.search(name)):
             names = tuple(normalize(n) for n in (raw.get("name_cn"), raw.get("name"), *_aliases(raw)) if n)
             found.append(Subject(int(raw["id"]), raw.get("name_cn") or raw["name"], names))
         return _best(query, [*found, *self._subjects])[1]
 
     def episode(self, subject: Subject, number: int) -> Episode | None:
         if subject.id not in self._episodes:
-            raw = self._ask(subject.id, f"{subject.name} 的集数", lambda: self._bgm.episodes(subject.id))
+            raw = self._ask(f"集数 {subject.name}", lambda: self._bgm.episodes(subject.id))
             self._episodes[subject.id] = _episodes(raw)
         eps = self._episodes[subject.id]
         return next((e for e in eps if e.sort == number), None) or next((e for e in eps if e.ep == number), None)

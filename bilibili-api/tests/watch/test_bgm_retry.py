@@ -15,7 +15,7 @@ from bilibili_api.watch.candidates import build_candidates
 from bilibili_api.watch.config import load_config
 from bilibili_api.watch.matching import BgmClient, BgmProgress, Catalog
 from bilibili_api.watch.models import WatchSample
-from tests.watch.test_watch import KAKE, KAKE_10, KAKE_EP10, NIA, NIA_10, RECORD, FakeBgm, episodes
+from tests.watch.test_watch import KAKE, KAKE_10, KAKE_EP10, NIA, NIA_10, RECORD, FakeBgm, episodes, row
 
 KAKE_SEARCH = {"data": [{"id": KAKE, "name": "賭株", "name_cn": "赌股求败"}]}
 
@@ -77,6 +77,15 @@ class SyncDuringBgmOutageTests(unittest.TestCase):
         bgm, _ = flaky(httpx.ConnectError, times=99)
         progress = BgmProgress(FakeBgm(), "heng_xin", set())
         report = sync(Catalog(RECORD, bgm), progress, NIA_10, KAKE_10)
+        self.assertEqual([c.key[0] for c in report.candidates], [NIA])
+        self.assertEqual(report.unmatched, [])
+
+    def test_after_search_fails_other_names_are_not_searched_this_run(self, _sleep) -> None:
+        bgm, calls = flaky(httpx.ReadTimeout, times=99)
+        progress = BgmProgress(FakeBgm(), "heng_xin", set())
+        other = row("【4K超清】外星小偷里贝 第3话", "03", 1400, 1440, bvid="BVriebe", cid=3)
+        report = sync(Catalog(RECORD, bgm), progress, KAKE_10, other, NIA_10)
+        self.assertEqual(len(calls), 3)
         self.assertEqual([c.key[0] for c in report.candidates], [NIA])
         self.assertEqual(report.unmatched, [])
 
