@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from .config import WatchConfig
-from .matching import Catalog
+from .matching import Catalog, SkippedLookup
 from .models import Episode, EpisodeCandidate, EpisodeKey, Progress, SourceRef, Subject, Unmatched, Verdict, WatchSample
 from .titles import parse_episode
 
@@ -65,8 +65,11 @@ def build_candidates(
         parsed = parse_episode(sample, config)
         if parsed is None:
             continue
-        subject = catalog.match(parsed.name) or catalog.match_any(video_names(sample))
-        episode = catalog.episode(subject, parsed.number) if subject else None
+        try:
+            subject = catalog.match(parsed.name) or catalog.match_any(video_names(sample))
+            episode = catalog.episode(subject, parsed.number) if subject else None
+        except SkippedLookup:
+            continue
         if subject is None or episode is None:
             found = Unmatched(
                 parsed.name,

@@ -15,6 +15,7 @@ from .github import GitHub, Issue
 
 MENTION = "HengXin666"
 QUIET = timedelta(hours=20)
+TRACEBACK_LINES = 15
 MARKER = re.compile(r"<!-- bilibili-alert sig=(\w+) -->")
 
 
@@ -26,7 +27,9 @@ class Failure:
 
     @property
     def signature(self) -> str:
-        return hashlib.sha1(re.sub(r"\d+", "", self.error).encode()).hexdigest()[:12]
+        """The last line is the exception or the last error line, so frames and run noise do not change it"""
+        last = "".join(self.error.splitlines()[-1:])
+        return hashlib.sha1(re.sub(r"\d+", "", last).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -36,9 +39,12 @@ class AlertOutcome:
 
 
 def error_from_log(text: str) -> str:
-    """Lines marked as errors, or the last few lines when nothing is marked"""
+    """The tail of the last traceback, else lines marked as errors, else the last few lines"""
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
-    marked = [line for line in lines if line.lstrip().startswith(("❌", "Error", "Traceback", "RuntimeError"))]
+    starts = [i for i, line in enumerate(lines) if line.startswith("Traceback")]
+    if starts:
+        return "\n".join(lines[starts[-1] :][-TRACEBACK_LINES:])
+    marked = [line for line in lines if line.lstrip().startswith(("❌", "Error", "RuntimeError"))]
     return "\n".join((marked or lines[-5:])[-10:]) or "没有日志输出"
 
 
