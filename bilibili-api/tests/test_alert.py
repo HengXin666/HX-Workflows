@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bilibili_api import refresh_token
-from bilibili_api.alert import Failure, raise_alert, resolve_alert
+from bilibili_api.alert import Failure, error_from_log, raise_alert, resolve_alert
 from tests.fake_github import FakeGitHub
 
 REPO = "HengXin666/HX-Workflows"
@@ -123,6 +123,38 @@ class RemainingDaysTests(unittest.TestCase):
         mgr._data = {"access_token": "a", "expires_in": 180 * 86400, "saved_at": 1_000_000}
         with patch("bilibili_api.bili_token.time.time", return_value=1_000_000 + 30 * 86400):
             self.assertEqual(mgr.remaining_seconds(), 150 * 86400)
+
+
+JSON_CRASH = """   Building bilibili-api @ file:///home/runner/work/HX-Workflows/HX-Workflows/bilibili-api
+读取历史 {rows} 条, 进度表 {ledger} 条
+Traceback (most recent call last):
+  File "/home/runner/work/HX-Workflows/HX-Workflows/bilibili-api/.venv/bin/bilibili-watch-sync", line 10, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/runner/work/HX-Workflows/HX-Workflows/bilibili-api/bilibili_api/watch/cli.py", line 46, in main
+    report = build_candidates(ledger.samples.values(), catalog, config, decided, progress, names)
+  File "/home/runner/work/HX-Workflows/HX-Workflows/bilibili-api/bilibili_api/watch/meta.py", line 36, in __call__
+    view = self._client.get(VIEW_URL, params={{"bvid": sample.bvid}}).json()
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+"""
+
+
+class ErrorExcerptTests(unittest.TestCase):
+    def test_traceback_excerpt_ends_with_the_exception_line(self) -> None:
+        error = error_from_log(JSON_CRASH.format(rows=30, ledger=120))
+        lines = error.splitlines()
+        self.assertEqual(lines[-1], "json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)")
+        self.assertIn("meta.py", error)
+        self.assertLessEqual(len(lines), 15)
+
+    def test_signature_follows_the_exception_not_the_run(self) -> None:
+        first = failure(error_from_log(JSON_CRASH.format(rows=30, ledger=120)))
+        later = failure(error_from_log(JSON_CRASH.format(rows=7, ledger=133)))
+        other = failure(error_from_log(JSON_CRASH.replace("JSONDecodeError: Expecting value", "KeyError: 'data'")))
+        self.assertEqual(first.signature, later.signature)
+        self.assertNotEqual(first.signature, other.signature)
 
 
 if __name__ == "__main__":
