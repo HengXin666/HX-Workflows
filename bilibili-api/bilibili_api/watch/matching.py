@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
-from typing import Any, Protocol
+from collections.abc import Callable, Iterable
+from typing import Any, Protocol, TypeVar
 
 import httpx
 
@@ -23,6 +24,9 @@ SEASON_ONE = frozenset({"第一季", "第1季", "第一期", "第1期", "第1部
 # bilibili writes the second cour as Part2, bgm as 第2部分 or 第2クール
 COUR = re.compile(r"part\s*0*(\d+)|第\s*0*(\d+)\s*クール")
 COLLECTION_WATCHED = 2
+T = TypeVar("T")
+TRIES = 3
+BACKOFF_SECONDS = 2
 
 
 def normalize(name: str) -> str:
@@ -66,13 +70,35 @@ class Bgm(Protocol):
     def subject(self, subject_id: int) -> dict[str, Any]: ...
 
 
+class SkippedLookup(Exception):
+    """bgm could not be reached for this name or subject; the sample is left for the next run, not reported unmatched"""
+
+
+def _transient(resp: httpx.Response) -> bool:
+    return resp.status_code == 429 or resp.status_code >= 500
+
+
 class BgmClient:
+    """Connection errors, timeouts, 429 and 5xx are retried a few times; the last failure is raised"""
+
     def __init__(self, client: httpx.Client | None = None) -> None:
         self._client = client or httpx.Client(timeout=30, headers={"User-Agent": USER_AGENT})
 
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        url = f"{BGM_API}{path}"
+        for attempt in range(1, TRIES):
+            try:
+                resp = self._client.request(method, url, **kwargs)
+                if not _transient(resp):
+                    return resp
+            except httpx.TransportError:
+                pass
+            time.sleep(BACKOFF_SECONDS * attempt)
+        return self._client.request(method, url, **kwargs)
+
     def search(self, keyword: str) -> list[dict[str, Any]]:
         body = {"keyword": keyword, "filter": {"type": [2]}}
-        resp = self._client.post(f"{BGM_API}/v0/search/subjects", params={"limit": 10}, json=body)
+        resp = self._request("POST", "/v0/search/subjects", params={"limit": 10}, json=body)
         resp.raise_for_status()
         return resp.json().get("data", [])
 
@@ -80,7 +106,7 @@ class BgmClient:
         out: list[dict[str, Any]] = []
         while True:
             params = {"subject_id": subject_id, "type": 0, "limit": 200, "offset": len(out)}
-            resp = self._client.get(f"{BGM_API}/v0/episodes", params=params)
+            resp = self._request("GET", "/v0/episodes", params=params)
             resp.raise_for_status()
             page = resp.json()
             out += page.get("data", [])
@@ -88,14 +114,14 @@ class BgmClient:
                 return out
 
     def collection(self, username: str, subject_id: int) -> dict[str, Any] | None:
-        resp = self._client.get(f"{BGM_API}/v0/users/{username}/collections/{subject_id}")
+        resp = self._request("GET", f"/v0/users/{username}/collections/{subject_id}")
         if resp.status_code == 404:
             return None
         resp.raise_for_status()
         return resp.json()
 
     def subject(self, subject_id: int) -> dict[str, Any]:
-        resp = self._client.get(f"{BGM_API}/v0/subjects/{subject_id}")
+        resp = self._request("GET", f"/v0/subjects/{subject_id}")
         resp.raise_for_status()
         return resp.json()
 
@@ -117,8 +143,13 @@ def _episodes(raw: list[dict[str, Any]]) -> tuple[Episode, ...]:
     )
 
 
+def _reason(e: httpx.HTTPError) -> str:
+    return f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+
+
 class Catalog:
-    """Aliases from config first, then the user's own record, then bgm search; results are cached per name and subject"""
+    """Aliases from config first, then the user's own record, then bgm search; results are cached per name and subject;
+    A lookup bgm fails to answer raises SkippedLookup and is not cached as no match"""
 
     def __init__(self, record: list[dict[str, Any]], bgm: Bgm, aliases: dict[str, int] | None = None) -> None:
         self._bgm = bgm
@@ -126,6 +157,7 @@ class Catalog:
         self._subjects: list[Subject] = []
         self._episodes: dict[int, tuple[Episode, ...]] = {}
         self._matches: dict[str, Subject | None] = {}
+        self._failed: set[str | int] = set()
         for entry in record:
             anime = entry["anime_data"]
             names = tuple(normalize(n) for n in (anime.get("name_cn"), anime.get("name")) if n)
@@ -137,8 +169,19 @@ class Catalog:
     def match(self, name: str) -> Subject | None:
         query = normalize(name)
         if query not in self._matches:
-            self._matches[query] = self._resolve(name, query)
+            self._matches[query] = self._ask(query, name, lambda: self._resolve(name, query))
         return self._matches[query]
+
+    def _ask(self, key: str | int, label: str, lookup: Callable[[], T]) -> T:
+        """One warning per key; a key that failed is not asked again this run"""
+        if key in self._failed:
+            raise SkippedLookup(label)
+        try:
+            return lookup()
+        except httpx.HTTPError as e:
+            self._failed.add(key)
+            print(f"⚠️ bgm 查询 {label} 失败 ({_reason(e)}), 本次跳过, 下次重试")
+            raise SkippedLookup(label) from e
 
     def match_any(self, names: Iterable[str]) -> Subject | None:
         """First of several loose names (video tags, season titles) that matches; short ones only through an alias"""
@@ -168,7 +211,8 @@ class Catalog:
 
     def episode(self, subject: Subject, number: int) -> Episode | None:
         if subject.id not in self._episodes:
-            self._episodes[subject.id] = _episodes(self._bgm.episodes(subject.id))
+            raw = self._ask(subject.id, f"{subject.name} 的集数", lambda: self._bgm.episodes(subject.id))
+            self._episodes[subject.id] = _episodes(raw)
         eps = self._episodes[subject.id]
         return next((e for e in eps if e.sort == number), None) or next((e for e in eps if e.ep == number), None)
 
