@@ -26,7 +26,7 @@
 
 ## 失败告警
 
-定时工作流 (镜像同步, TG 编排, B 站保活与观看同步, 仓库治理扫描) 失败时, [failure-alert](./.github/actions/failure-alert/action.yml) 推一条到 HX-AIOA 的通知群: 工作流, 错误摘要, 运行链接. 同样的错误 20 小时内只推一次, 恢复后再推一条 "已恢复". 推送用 repo secret `AIOA_KEY` (通知群的仅推送群密钥), 没配或推送失败时改发邮件. 每个工作流在本仓库保留一个 `alert:*` 告警 issue 记状态, 恢复后自动关闭
+定时工作流 (镜像同步, TG 编排, B 站保活与观看同步, 仓库治理扫描) 失败时, [failure-alert](./.github/actions/failure-alert/action.yml) 推一条到 HX-AIOA 的通知群 "HX 通知" (群号 100011, https://aioa.woa.qzz.io/#/chat/100011): 工作流, 错误摘要, 运行链接. 同样的错误 20 小时内只推一次, 恢复后再推一条 "已恢复". 推送用 repo secret `AIOA_KEY` (在群 100011 里生成的仅推送群密钥, 密钥绑定这个群, 推送不写群号), 没配或推送失败时改发邮件. 以后换成群设置里的推送机器人, 见 HengXin666/HX-AIOA#718. 每个工作流在本仓库保留一个 `alert:*` 告警 issue 记状态, 恢复后自动关闭
 
 ## 仓库卫生
 
