@@ -21,7 +21,7 @@ Decision-ID: bilibili-token-alert
 
 告警 issue 的评论 @ 和邮件都没被主人注意到, 镜像同步每天失败也没有任何告警 (HX-Workflows#31), 所以主通道改成 HX-AIOA 的通知群: 需要通知时 (新错误或恢复) `bilibili-alert --push-out` 写一条三五行的消息 (标题, 错误最后 3 行, 运行链接; 恢复是一行 "已恢复" 加链接), Action 装钉死版本并校验 sha256 的 hxaioa, 用 repo secret `AIOA_KEY` (通知群的仅推送群密钥) `hxaioa send` 到该群. 服务地址默认 `https://aioa.woa.qzz.io`, 可用 `AIOA_SERVER` 覆盖. 必须走 hxaioa, 服务在 Cloudflare 后面, 手写 curl 过不了人机验证. 没配 `AIOA_KEY` 或推送失败时才发原来的邮件. 去重和恢复仍以告警 issue 为状态, 不另存
 
-GitHub 调用放在 `bilibili-api/bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用
+GitHub 调用放在 `bilibili-api/bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用. 客户端对 429, 5xx 和连接错误退避重试 (2, 4, 8 秒, 有 `Retry-After` 按它, 最多 60 秒), 4 次都失败才报错; GitHub 一次瞬时 503 曾让观看同步整次失败并开告警 (HX-Workflows#28, #29). POST 重试在 GitHub 已受理却回 5xx 时可能多一条评论, 比整次失败好
 
 ## Alternatives considered
 
