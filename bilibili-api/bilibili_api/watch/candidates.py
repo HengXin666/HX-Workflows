@@ -114,8 +114,8 @@ def build_candidates(
             )
         )
     listed = {c.key for c in candidates}
-    for rows in official.values():
-        subject, reached, last = max(rows, key=lambda r: r[1].sort)
+    for seen in official.values():
+        subject, reached, last = max(seen, key=lambda r: r[1].sort)
         top = reached.sort
         for episode in catalog.episodes(subject):
             key = (subject.id, episode.id)
@@ -128,7 +128,7 @@ def build_candidates(
                         key[0], key[1], subject.name, episode.sort, 0, seconds, 0.0, Verdict.CHECKED, (), reached=top
                     )
                 )
-            elif _looped(last, [s for _, e, s in rows if e.sort < top]):
+            elif _looped(last, [s for _, e, s in seen if e.sort < top]):
                 source = (SourceRef(last.key[0], last.page, last.author),)
                 ratio = last.progress / seconds
                 candidates.append(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -25,7 +25,7 @@ def history_since(ledger: Ledger) -> int:
     return ledger.high_water - (OVERLAP_SECONDS if ledger.version >= LEDGER_VERSION else BACKFILL_SECONDS)
 
 
-def fetch_history(client: httpx.Client, access_key: str, since: int) -> Iterable[dict[str, Any]]:
+def fetch_history(client: httpx.Client, access_key: str, since: int) -> Iterator[dict[str, Any]]:
     """Newest first, stopping once a page reaches rows older than since"""
     signer = BiliSigner()
     cursor: dict[str, Any] = {}
@@ -57,7 +57,6 @@ def collect(ledger: Ledger, rows: Iterable[dict[str, Any]], keep: Callable[[Watc
         sample = WatchSample.from_history(row)
         if sample and keep(sample):
             ledger.add(replace(sample, idle_before=_idle_before(sample, times[:i] + times[i + 1 :])))
-    ledger.version = LEDGER_VERSION
     return len(rows)
 
 
