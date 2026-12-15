@@ -209,11 +209,14 @@ class Catalog:
             found.append(Subject(int(raw["id"]), raw.get("name_cn") or raw["name"], names))
         return _best(query, [*found, *self._subjects])[1]
 
-    def episode(self, subject: Subject, number: int) -> Episode | None:
+    def episodes(self, subject: Subject) -> tuple[Episode, ...]:
         if subject.id not in self._episodes:
             raw = self._ask(f"集数 {subject.name}", lambda: self._bgm.episodes(subject.id))
             self._episodes[subject.id] = _episodes(raw)
-        eps = self._episodes[subject.id]
+        return self._episodes[subject.id]
+
+    def episode(self, subject: Subject, number: int) -> Episode | None:
+        eps = self.episodes(subject)
         return next((e for e in eps if e.sort == number), None) or next((e for e in eps if e.ep == number), None)
 
 
