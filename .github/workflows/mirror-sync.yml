@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: mirror-sync
@@ -66,6 +67,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           MAIL_TEST: ${{ inputs.mail_test && '1' || '' }}
         run: |
+          set -o pipefail
           if [ -n "$MAIL_TEST" ]; then
             PYTHONPATH=mirror uv run --project mirror python -m mirror mail-test --config mirror/config.yml
             exit $?
@@ -80,7 +82,7 @@ jobs:
             --output mirror/output \
             --repo-limit "$REPO_LIMIT" \
             --time-budget 320 \
-            $DRY_RUN
+            $DRY_RUN 2>&1 | tee "$RUNNER_TEMP/mirror.log"
 
       - name: 保存同步报告
         if: always()
@@ -90,3 +92,43 @@ jobs:
           path: mirror/output
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: 整理失败摘要
+        if: failure() && inputs.repo_limit == '' && !inputs.dry_run && !inputs.mail_test
+        run: |
+          out="$RUNNER_TEMP/mirror-alert.log"
+          if [ -f mirror/output/report.json ]; then
+            jq -r '(.source_error | select(. != "") | "❌ 源: " + .), (.outcomes[] | select(.error != "") | "❌ \(.target)/\(.repo): \(.error)")' mirror/output/report.json > "$out"
+          fi
+          [ -s "$out" ] || tail -n 20 "$RUNNER_TEMP/mirror.log" > "$out" || true
+
+      - name: 失败告警
+        if: failure() && inputs.repo_limit == '' && !inputs.dry_run && !inputs.mail_test
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+        with:
+          status: failure
+          label: alert:mirror-sync
+          title: 多平台镜像同步失败
+          log: ${{ runner.temp }}/mirror-alert.log
+          github-token: ${{ github.token }}
+
+      - name: 恢复后关闭告警
+        if: success() && inputs.repo_limit == '' && !inputs.dry_run && !inputs.mail_test
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+        with:
+          status: success
+          label: alert:mirror-sync
+          title: 多平台镜像同步失败
+          github-token: ${{ github.token }}

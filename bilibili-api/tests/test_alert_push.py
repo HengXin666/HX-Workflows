@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ class AlertPushTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
         self.fake = FakeGitHub()
+        self.fake.now = datetime.now(UTC).isoformat()
         (self.dir / "run.log").write_text(LOG, encoding="utf-8")
 
     def tearDown(self) -> None:

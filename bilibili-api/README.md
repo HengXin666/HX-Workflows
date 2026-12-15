@@ -103,7 +103,7 @@ bilibili-api/
     视频下载         封面下载         评论获取
 ```
 
-保活失败 (刷新失败且现有 token 调 `nav` 不再是 code 0) 时 job 以 1 退出, 组合 Action `.github/actions/bilibili-alert` 在本仓库保持一个 `alert:bilibili-token` issue, 追加评论 @ 用户并发邮件; 下次成功后自动关闭. 同样的错误 20 小时内只通知一次
+保活失败 (刷新失败且现有 token 调 `nav` 不再是 code 0) 时 job 以 1 退出, 组合 Action `.github/actions/failure-alert` 在本仓库保持一个 `alert:bilibili-token` issue, 追加评论 @ 用户, 推一条到 HX-AIOA 通知群 (没配 `AIOA_KEY` 或推送失败时发邮件); 下次成功后自动关闭并推一条已恢复. 同样的错误 20 小时内只通知一次
 
 ## 观看历史同步 (bilibili-watch-sync)
 
@@ -131,4 +131,4 @@ cd bilibili-api
 GITHUB_TOKEN=$(gh auth token) ANIME_GITHUB_TOKEN=$(gh auth token) uv run bilibili-watch-sync --dry-run
 ```
 
-CI: `.github/workflows/bilibili-watch-sync.yml` 每 2 小时一次, 用已有的 `HX_DATA_PAT` (进度表) 和 `HYGIENE_TOKEN` (ANiMe issue); 失败时同样走 `bilibili-alert`, 标签 `alert:bilibili-watch`
+CI: `.github/workflows/bilibili-watch-sync.yml` 每 2 小时一次, 用已有的 `HX_DATA_PAT` (进度表) 和 `HYGIENE_TOKEN` (ANiMe issue); 失败时同样走 `failure-alert`, 标签 `alert:bilibili-watch`

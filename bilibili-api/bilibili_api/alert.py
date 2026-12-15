@@ -1,4 +1,4 @@
-"""Keep one open alert issue per failing job: mention the owner on failure, close it on recovery"""
+"""Keep one open alert issue per failing job and write the owner's push: once per new error, once on recovery"""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .github import GitHub, Issue
 MENTION = "HengXin666"
 QUIET = timedelta(hours=20)
 TRACEBACK_LINES = 15
+PUSH_LINES = 3
 MARKER = re.compile(r"<!-- bilibili-alert sig=(\w+) -->")
 
 
@@ -45,7 +46,7 @@ def error_from_log(text: str) -> str:
     if starts:
         return "\n".join(lines[starts[-1] :][-TRACEBACK_LINES:])
     marked = [line for line in lines if line.lstrip().startswith(("❌", "Error", "RuntimeError"))]
-    return "\n".join((marked or lines[-5:])[-10:]) or "没有日志输出"
+    return "\n".join((marked or lines[-5:])[-10:]) or "详见运行记录"
 
 
 def _recently_notified(gh: GitHub, repo: str, issue: Issue, failure: Failure, now: datetime) -> bool:
@@ -64,7 +65,7 @@ def raise_alert(
     gh: GitHub, repo: str, label: str, failure: Failure, now: datetime | None = None, mention: str = MENTION
 ) -> AlertOutcome:
     now = now or datetime.now(UTC)
-    gh.ensure_label(repo, label, "d73a4a", "B 站自动任务失败告警, 恢复后自动关闭")
+    gh.ensure_label(repo, label, "d73a4a", "定时任务失败告警, 恢复后自动关闭")
     issues = gh.open_issues(repo, label)
     if issues:
         issue = issues[0]
@@ -90,6 +91,22 @@ def resolve_alert(gh: GitHub, repo: str, label: str, run_url: str) -> list[int]:
     return closed
 
 
+def push_text(failure: Failure) -> str:
+    error = "\n".join(failure.error.splitlines()[-PUSH_LINES:])
+    return f"❌ {failure.title}\n{error}\n{failure.run_url}\n"
+
+
+def _write(path: str, text: str) -> None:
+    if path:
+        Path(path).write_text(text, encoding="utf-8")
+
+
+def _output(**values: bool) -> None:
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as f:
+            f.writelines(f"{key}={'true' if value else 'false'}\n" for key, value in values.items())
+
+
 def _run_url() -> str:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -104,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", default="B 站任务失败")
     parser.add_argument("--log", default="", help="失败步骤的日志文件")
     parser.add_argument("--mail-out", default="", help="需要发邮件时把正文写到这里")
+    parser.add_argument("--push-out", default="", help="需要推送给主人时把消息写到这里")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = parser.parse_args(argv)
     if not args.repo:
@@ -111,8 +129,12 @@ def main(argv: list[str] | None = None) -> int:
 
     gh = GitHub.from_env("GH_TOKEN")
     if args.status == "success":
-        for number in resolve_alert(gh, args.repo, args.label, _run_url()):
+        closed = resolve_alert(gh, args.repo, args.label, _run_url())
+        for number in closed:
             print(f"已关闭告警 #{number}")
+        if closed:
+            _write(args.push_out, f"✅ {args.title.removesuffix('失败')}已恢复\n{_run_url()}\n")
+        _output(recovered=bool(closed))
         return 0
 
     log = Path(args.log)
@@ -120,13 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     failure = Failure(args.title, error_from_log(text), _run_url())
     outcome = raise_alert(gh, args.repo, args.label, failure)
     print(f"告警 {outcome.issue.html_url} {'已通知' if outcome.notified else '近期已通知同样的错误, 跳过'}")
-    if outcome.notified and args.mail_out:
-        Path(args.mail_out).write_text(
-            f"{failure.error}\n\n运行记录: {failure.run_url}\n告警: {outcome.issue.html_url}\n", encoding="utf-8"
-        )
-    if output := os.environ.get("GITHUB_OUTPUT"):
-        with open(output, "a", encoding="utf-8") as f:
-            f.write(f"notified={'true' if outcome.notified else 'false'}\n")
+    if outcome.notified:
+        _write(args.mail_out, f"{failure.error}\n\n运行记录: {failure.run_url}\n告警: {outcome.issue.html_url}\n")
+        _write(args.push_out, push_text(failure))
+    _output(notified=outcome.notified)
     return 0
 
 
