@@ -12,7 +12,7 @@ from ..bili_token import BiliTokenManager
 from ..github import GitHub
 from .candidates import build_candidates, episode_like
 from .config import load_config
-from .history import OVERLAP_SECONDS, LedgerStore, collect, fetch_history
+from .history import LedgerStore, collect, fetch_history, history_since
 from .matching import BgmClient, BgmProgress, Catalog
 from .meta import VideoNames
 from .publish import dismissed_keys, publish, read_archive, seen_unmatched
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     progress = BgmProgress(bgm, config.bgm_username, set(archive.confirmed))
     catalog = Catalog(record, bgm, config.aliases)
     with make_client() as client:
-        rows = fetch_history(client, token["access_token"], ledger.high_water - OVERLAP_SECONDS)
+        rows = fetch_history(client, token["access_token"], history_since(ledger))
         read = collect(ledger, rows, lambda s: parse_episode(s, config) is not None)
         print(f"读取历史 {read} 条, 进度表 {len(ledger.samples)} 条")
         names = VideoNames(client, ledger.video_names, token["access_token"])

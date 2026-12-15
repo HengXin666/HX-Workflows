@@ -8,6 +8,8 @@ from typing import Any
 
 SampleKey = tuple[str, int]
 EpisodeKey = tuple[int, int]
+# 2 added WatchSample.idle_before; older ledgers re-read a week of history once to fill it
+LEDGER_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,8 @@ class WatchSample:
     epid: int = 0
     show_title: str = ""
     badge: str = ""
+    # seconds from the newest other history row to the start of this row's current pass (view_at - progress); 0 when unread
+    idle_before: int = 0
 
     @property
     def key(self) -> SampleKey:
@@ -68,17 +72,18 @@ class Ledger:
     high_water: int = 0
     samples: dict[SampleKey, WatchSample] = field(default_factory=dict)
     video_names: dict[str, list[str]] = field(default_factory=dict)
+    version: int = LEDGER_VERSION
 
     def add(self, sample: WatchSample) -> None:
         self.high_water = max(self.high_water, sample.view_at)
         old = self.samples.get(sample.key)
-        if old is None or sample.progress > old.progress:
+        if old is None or (sample.progress, sample.idle_before) > (old.progress, old.idle_before):
             self.samples[sample.key] = sample
 
     def to_json(self) -> dict[str, Any]:
         rows = sorted(self.samples.values(), key=lambda s: s.view_at, reverse=True)
         return {
-            "version": 1,
+            "version": LEDGER_VERSION,
             "high_water": self.high_water,
             "samples": [asdict(s) for s in rows],
             "video_names": self.video_names,
@@ -86,7 +91,11 @@ class Ledger:
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> Ledger:
-        ledger = cls(high_water=int(raw.get("high_water", 0)), video_names=dict(raw.get("video_names", {})))
+        ledger = cls(
+            high_water=int(raw.get("high_water", 0)),
+            video_names=dict(raw.get("video_names", {})),
+            version=int(raw.get("version", 1)),
+        )
         for row in raw.get("samples", []):
             sample = WatchSample(**row)
             ledger.samples[sample.key] = sample
@@ -165,6 +174,8 @@ class EpisodeCandidate:
     sources: tuple[SourceRef, ...]
     # the official episode reached when this one is inferred from autoplay instead of its own progress
     reached: int = 0
+    # the official episode played through and restarted by single-episode loop; watched is where the next pass stopped
+    looped: bool = False
 
     @property
     def key(self) -> EpisodeKey:
