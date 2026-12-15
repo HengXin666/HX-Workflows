@@ -47,6 +47,13 @@ def _verdict(group: _Group, config: WatchConfig) -> tuple[int, int, float, Verdi
     return watched, seconds, ratio, None
 
 
+def _looped(last: WatchSample, earlier: list[WatchSample]) -> bool:
+    """Single-episode loop restarts a finished episode, so history keeps a few seconds of its next pass; it counts when the
+    season was reached through earlier episodes and nothing, this season included, played during the pass before"""
+    first_pass = last.view_at - last.progress - last.duration
+    return bool(earlier) and last.idle_before >= last.duration > 0 and all(s.view_at <= first_pass for s in earlier)
+
+
 # Agent Notes: B 站观看历史同步到 bgm 确认 issue
 # .agents/notes/implemented/feature/2026-12-12-bilibili-watch-sync.md
 def build_candidates(
@@ -58,10 +65,11 @@ def build_candidates(
     video_names: Callable[[WatchSample], Iterable[str]] = lambda _: (),
 ) -> CandidateReport:
     """settled holds watched episodes that bgm or the archive already account for; video_names is asked only when the title does not match;
-    History keeps one row per official season and autoplay moves it on, so episodes before the one an official row reached count as watched"""
+    History keeps one row per official season and autoplay moves it on, so episodes before the one an official row reached count as watched,
+    and the reached one too when it was played through and looped"""
     groups: dict[EpisodeKey, _Group] = {}
     settled: set[EpisodeKey] = set()
-    reached: dict[int, tuple[Subject, int]] = {}
+    official: dict[int, list[tuple[Subject, Episode, WatchSample]]] = {}
     unmatched: dict[tuple[str, int], Unmatched] = {}
     for sample in samples:
         parsed = parse_episode(sample, config)
@@ -87,7 +95,7 @@ def build_candidates(
             unmatched.setdefault((parsed.name, parsed.number), found)
             continue
         if sample.business == "pgc" and sample.badge in ANIME_BADGES:
-            reached[subject.id] = (subject, max(episode.sort, reached.get(subject.id, (subject, 0))[1]))
+            official.setdefault(subject.id, []).append((subject, episode, sample))
         key = (subject.id, episode.id)
         if key in decided or progress(subject.id).counts(episode.sort):
             settled.add(key)
@@ -106,14 +114,35 @@ def build_candidates(
             )
         )
     listed = {c.key for c in candidates}
-    for subject, top in reached.values():
+    for rows in official.values():
+        subject, reached, last = max(rows, key=lambda r: r[1].sort)
+        top = reached.sort
         for episode in catalog.episodes(subject):
             key = (subject.id, episode.id)
-            if 0 < episode.sort < top and key not in listed | decided and not progress(subject.id).counts(episode.sort):
-                seconds = episode.seconds or config.thresholds.fallback_episode_seconds
+            if not 0 < episode.sort <= top or key in listed | decided or progress(subject.id).counts(episode.sort):
+                continue
+            seconds = episode.seconds or config.thresholds.fallback_episode_seconds
+            if episode.sort < top:
                 candidates.append(
                     EpisodeCandidate(
                         key[0], key[1], subject.name, episode.sort, 0, seconds, 0.0, Verdict.CHECKED, (), reached=top
+                    )
+                )
+            elif _looped(last, [s for _, e, s in rows if e.sort < top]):
+                source = (SourceRef(last.key[0], last.page, last.author),)
+                ratio = last.progress / seconds
+                candidates.append(
+                    EpisodeCandidate(
+                        key[0],
+                        key[1],
+                        subject.name,
+                        top,
+                        last.progress,
+                        seconds,
+                        ratio,
+                        Verdict.CHECKED,
+                        source,
+                        looped=True,
                     )
                 )
     candidates.sort(key=lambda c: (c.subject_name, c.sort))
