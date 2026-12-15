@@ -49,12 +49,11 @@ def _clock(seconds: int) -> str:
 
 
 def render_line(c: EpisodeCandidate, checked: bool) -> str:
+    head = f"- [{'x' if checked else ' '}] <!-- bili-watch sid={c.sid} ep={c.ep} --> {c.subject_name} 第{c.sort}话"
+    if c.reached:
+        return f"{head} · B 站官方已看到第{c.reached}话 · 官方"
     sources = " + ".join(f"{s.bvid} P{s.page} {s.author}".rstrip() if s.author else f"{s.bvid} 官方" for s in c.sources)
-    return (
-        f"- [{'x' if checked else ' '}] <!-- bili-watch sid={c.sid} ep={c.ep} --> "
-        f"{c.subject_name} 第{c.sort}话 · 观看 {_clock(c.watched)} / 正片 {_clock(c.episode_seconds)} "
-        f"({int(c.ratio * 100)}%) · {sources}"
-    )
+    return f"{head} · 观看 {_clock(c.watched)} / 正片 {_clock(c.episode_seconds)} ({int(c.ratio * 100)}%) · {sources}"
 
 
 def title(count: int, unmatched: int = 0) -> str:

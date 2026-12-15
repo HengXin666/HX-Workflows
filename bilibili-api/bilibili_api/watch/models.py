@@ -163,6 +163,8 @@ class EpisodeCandidate:
     ratio: float
     verdict: Verdict
     sources: tuple[SourceRef, ...]
+    # the official episode reached when this one is inferred from autoplay instead of its own progress
+    reached: int = 0
 
     @property
     def key(self) -> EpisodeKey:
