@@ -24,6 +24,10 @@
 | [Bilibili API](./bilibili-api/README.md) | B 站 OAuth 令牌每天自动刷新, 其他服务随时读取 | [token-refresh](./.github/workflows/bilibili-token-refresh.yml) |
 | [邮件组件](./emall/README.md) | 各流水线共用的 SMTP 发信与 HTML 报告 | - |
 
+## 失败告警
+
+定时工作流 (镜像同步, TG 编排, B 站保活与观看同步, 仓库治理扫描) 失败时, [failure-alert](./.github/actions/failure-alert/action.yml) 推一条到 HX-AIOA 的通知群 "HX 通知" (群号 100011, https://aioa.woa.qzz.io/#/chat/100011): 工作流, 错误摘要, 运行链接. 同样的错误 20 小时内只推一次, 恢复后再推一条 "已恢复". 推送用 repo secret `AIOA_KEY` (在群 100011 里生成的仅推送群密钥, 密钥绑定这个群, 推送不写群号), 没配或推送失败时改发邮件. 以后换成群设置里的推送机器人, 见 HengXin666/HX-AIOA#718. 每个工作流在本仓库保留一个 `alert:*` 告警 issue 记状态, 恢复后自动关闭
+
 ## 仓库卫生
 
 [![仓库卫生](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHengXin666%2FHX-Workflows%2Fmain%2Fhygiene%2Fbadges%2Fsummary.json)](https://github.com/HengXin666/HX-Workflows/issues?q=is%3Aissue+is%3Aopen+label%3Ahygiene-report)

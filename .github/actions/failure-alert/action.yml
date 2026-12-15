@@ -1,0 +1,70 @@
+name: 定时任务失败告警
+description: 失败时在本仓库保持一个告警 issue, 新错误推到 HX-AIOA 通知群, 推不出去时发邮件; 恢复时关闭 issue 并推一条已恢复. AIOA_KEY 与 SMTP_* 由调用方在这一步的 env 提供
+
+inputs:
+  status:
+    description: failure 或 success
+    required: true
+  label:
+    description: 告警 issue 的标签, 每个工作流一个
+    required: true
+  title:
+    description: 告警标题, 也是邮件主题, 如 "多平台镜像同步失败"
+    required: true
+  log:
+    description: 失败步骤的日志文件, 没有就留空
+    required: false
+    default: ""
+  github-token:
+    description: 能写本仓库 issue 的 token
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: 告警 issue
+      id: alert
+      shell: bash
+      working-directory: bilibili-api
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        STATUS: ${{ inputs.status }}
+        LABEL: ${{ inputs.label }}
+        TITLE: ${{ inputs.title }}
+        LOG: ${{ inputs.log }}
+      run: |
+        uv run bilibili-alert "$STATUS" --label "$LABEL" --title "$TITLE" --log "$LOG" \
+          --mail-out "$RUNNER_TEMP/alert-mail.txt" --push-out "$RUNNER_TEMP/alert-push.txt"
+
+    - name: 安装 Node
+      if: steps.alert.outputs.notified == 'true' || steps.alert.outputs.recovered == 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: 推到 HX-AIOA 通知群
+      id: push
+      if: steps.alert.outputs.notified == 'true' || steps.alert.outputs.recovered == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        HXAIOA_VERSION: "0.8.0"
+        HXAIOA_SHA256: 0864e2bfe6a2069b5a501e91231b97867f1e48f88366c658e0dc5587d65208a0
+      run: |
+        if [ -z "$AIOA_KEY" ]; then
+          echo "没有配置 secret AIOA_KEY, 改发邮件"
+          exit 1
+        fi
+        export AIOA_SERVER="${AIOA_SERVER:-https://aioa.woa.qzz.io}" HXAIOA_HOME="$RUNNER_TEMP/hxaioa"
+        mkdir -p "$HXAIOA_HOME"
+        cli="$HXAIOA_HOME/hxaioa.mjs"
+        curl -fsSL -o "$cli" "https://github.com/HengXin666/HX-AIOA/releases/download/cli-v$HXAIOA_VERSION/hxaioa.mjs"
+        echo "$HXAIOA_SHA256  $cli" | sha256sum -c -
+        node "$cli" send - < "$RUNNER_TEMP/alert-push.txt"
+
+    - name: 告警邮件
+      if: steps.alert.outputs.notified == 'true' && steps.push.outcome != 'success'
+      shell: bash
+      env:
+        TITLE: ${{ inputs.title }}
+      run: uv run --project emall python emall/send_alert.py --subject "$TITLE" --body-file "$RUNNER_TEMP/alert-mail.txt"

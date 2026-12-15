@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: tg-orchestrator
@@ -114,3 +115,33 @@ jobs:
       - name: 运行指定任务
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'run' }}
         run: uv run python runner.py run "${{ inputs.task_id }}"
+
+      - name: 失败告警
+        if: failure() && (github.event_name == 'schedule' || inputs.mode == 'run-all')
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+        with:
+          status: failure
+          label: alert:tg-orchestrator
+          title: TG Orchestrator 失败
+          github-token: ${{ github.token }}
+
+      - name: 恢复后关闭告警
+        if: success() && (github.event_name == 'schedule' || inputs.mode == 'run-all')
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+        with:
+          status: success
+          label: alert:tg-orchestrator
+          title: TG Orchestrator 失败
+          github-token: ${{ github.token }}

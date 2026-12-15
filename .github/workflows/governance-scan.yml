@@ -67,3 +67,33 @@ jobs:
           name: governance-report
           path: governance/output
           if-no-files-found: ignore
+
+      - name: 失败告警
+        if: failure() && inputs.repo_limit == ''
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USE_SSL: ${{ secrets.SMTP_USE_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+        with:
+          status: failure
+          label: alert:governance-scan
+          title: 仓库治理扫描失败
+          github-token: ${{ github.token }}
+
+      - name: 恢复后关闭告警
+        if: success() && inputs.repo_limit == ''
+        uses: ./.github/actions/failure-alert
+        env:
+          AIOA_KEY: ${{ secrets.AIOA_KEY }}
+        with:
+          status: success
+          label: alert:governance-scan
+          title: 仓库治理扫描失败
+          github-token: ${{ github.token }}
