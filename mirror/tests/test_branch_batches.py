@@ -32,10 +32,7 @@ class BranchBatchTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_new_small_branches_are_pushed_in_batches(self) -> None:
-        """
-        Each branch is under the slice size but all of them together are not, as with HX-AIOA's screenshot branches
-        .agents/notes/implemented/feature/2026-11-29-mirror-large-push.md
-        """
+        """Each branch is under the slice size but all of them together are not, as with HX-AIOA's screenshot branches"""
         work = self.root / "src"
         work.mkdir()
         git("init", "-q", "-b", "main", cwd=work)
