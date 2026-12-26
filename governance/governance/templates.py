@@ -340,6 +340,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # 只要提交历史, 文件内容按需取: 全量拉取偶发卡满 5 分钟超时被取消 (HengXin666/HX-AIOA#1697)
+          filter: blob:none
 
       - name: 检查 PR 标题与提交信息
         env:
