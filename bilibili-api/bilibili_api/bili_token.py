@@ -27,7 +27,7 @@ from typing import Any, Optional
 
 import httpx
 
-from ._core import BiliSigner, make_client
+from ._core import BiliSigner, make_client, send_with_retry
 
 DATA_REPO = "https://github.com/HengXin666/__HX-Data__.git"
 DATA_BRANCH = "bilibili-token"
@@ -160,7 +160,9 @@ class BiliTokenManager:
             self._load_from_db()
         if not self._data.get("access_token"):
             return False
-        resp = self.client.get(
+        resp = send_with_retry(
+            self.client,
+            "GET",
             "https://api.bilibili.com/x/web-interface/nav",
             params=self._signer.sign({"access_key": self._data["access_token"]}),
         )

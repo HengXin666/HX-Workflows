@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bilibili_api import refresh_token
+from bilibili_api._core import send_with_retry
 from bilibili_api.alert import Failure, error_from_log, raise_alert, resolve_alert
 from tests.fake_github import FakeGitHub
 
@@ -113,6 +118,76 @@ class RefreshExitTests(unittest.TestCase):
 
     def test_success_exits_zero(self) -> None:
         self.assertEqual(self.run_main(FakeManager(None, logged_in=False)), 0)
+
+
+class NetworkManager(FakeManager):
+    """B 站 answers nothing in time: the refresh POST times out, and the nav check too when nav_down"""
+
+    def __init__(self, nav_down: bool) -> None:
+        super().__init__(None, logged_in=True)
+        self.nav_down = nav_down
+
+    def refresh(self) -> None:
+        raise httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://passport.bilibili.com/x/r?access_key=SECRET"))
+
+    def is_logged_in(self) -> bool:
+        if self.nav_down:
+            raise httpx.ConnectTimeout("timed out", request=httpx.Request("GET", "https://api.bilibili.com/x/web-interface/nav?access_key=SECRET"))
+        return True
+
+
+class RefreshNetworkTests(unittest.TestCase):
+    def run_main(self, manager: FakeManager) -> tuple[int, str]:
+        out = io.StringIO()
+        with patch.object(refresh_token, "BiliTokenManager", lambda **_: manager), redirect_stdout(out):
+            return refresh_token.main(), out.getvalue()
+
+    def test_refresh_timeout_with_working_token_keeps_it(self) -> None:
+        code, out = self.run_main(NetworkManager(nav_down=False))
+        self.assertEqual(code, 0)
+        self.assertIn("ReadTimeout POST passport.bilibili.com/x/r", out)
+
+    def test_bilibili_unreachable_fails_and_says_where_without_the_key(self) -> None:
+        code, out = self.run_main(NetworkManager(nav_down=True))
+        self.assertEqual(code, 1)
+        self.assertIn("❌ 连不上 B 站", out)
+        self.assertIn("ConnectTimeout GET api.bilibili.com/x/web-interface/nav", out)
+        self.assertNotIn("SECRET", out)
+
+
+@patch("time.sleep")
+class SendWithRetryTests(unittest.TestCase):
+    def client(self, *answers):
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            answer = answers[min(len(calls), len(answers)) - 1]
+            if isinstance(answer, int):
+                return httpx.Response(answer, json={"code": 0})
+            raise answer("boom", request=request)
+
+        return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+    def test_timeouts_and_busy_answers_are_retried(self, sleep) -> None:
+        client, calls = self.client(httpx.ReadTimeout, 502, 200)
+        self.assertEqual(send_with_retry(client, "GET", "https://api.bilibili.com/x").status_code, 200)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2.0, 4.0])
+
+    def test_last_timeout_is_raised(self, _sleep) -> None:
+        client, calls = self.client(httpx.ReadTimeout)
+        with self.assertRaises(httpx.ReadTimeout):
+            send_with_retry(client, "GET", "https://api.bilibili.com/x")
+        self.assertEqual(len(calls), 3)
+
+    def test_last_busy_answer_goes_back_and_client_errors_are_not_retried(self, _sleep) -> None:
+        client, calls = self.client(503)
+        self.assertEqual(send_with_retry(client, "GET", "https://x/y").status_code, 503)
+        self.assertEqual(len(calls), 3)
+        client, calls = self.client(404)
+        self.assertEqual(send_with_retry(client, "GET", "https://x/y").status_code, 404)
+        self.assertEqual(len(calls), 1)
 
 
 class RemainingDaysTests(unittest.TestCase):

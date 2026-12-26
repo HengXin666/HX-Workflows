@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from .._core import BiliSigner
+from .._core import BiliSigner, send_with_retry
 from ..bili_token import DATA_REPO
 from .models import LEDGER_VERSION, Ledger, WatchSample
 
@@ -26,12 +26,14 @@ def history_since(ledger: Ledger) -> int:
 
 
 def fetch_history(client: httpx.Client, access_key: str, since: int) -> Iterator[dict[str, Any]]:
-    """Newest first, stopping once a page reaches rows older than since"""
+    """Newest first, stopping once a page reaches rows older than since; each page is retried on timeouts, 429 and 5xx"""
     signer = BiliSigner()
     cursor: dict[str, Any] = {}
     for _ in range(MAX_PAGES):
         params = {"access_key": access_key, "ps": "30", **cursor}
-        data = client.get(HISTORY_URL, params=signer.sign(params)).json()
+        resp = send_with_retry(client, "GET", HISTORY_URL, params=signer.sign(params))
+        resp.raise_for_status()
+        data = resp.json()
         if data.get("code") != 0:
             raise RuntimeError(f"读取 B 站历史失败: {data.get('code')} {data.get('message')}")
         rows = data["data"].get("list") or []

@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,9 +11,12 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from bilibili_api.alert import Failure, error_from_log, push_text
+from bilibili_api.watch import cli
 from bilibili_api.watch.candidates import build_candidates
 from bilibili_api.watch.config import load_config
-from bilibili_api.watch.matching import BgmClient, BgmProgress, Catalog
+from bilibili_api.watch.history import fetch_history
+from bilibili_api.watch.matching import BgmClient, BgmProgress, BgmUnavailable, Catalog
 from bilibili_api.watch.models import WatchSample
 from tests.watch.test_watch import KAKE, KAKE_10, KAKE_EP10, NIA, NIA_10, RECORD, FakeBgm, episodes, row
 
@@ -64,6 +67,29 @@ class BgmClientRetryTests(unittest.TestCase):
             bgm.search("赌股求败")
         self.assertEqual(len(calls), 3)
 
+    def test_backoff_is_two_then_four_seconds(self, sleep) -> None:
+        bgm, _ = flaky(httpx.ReadTimeout, times=2)
+        bgm.search("赌股求败")
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
+
+    def test_once_retries_are_used_up_bgm_is_down_for_the_rest_of_the_run(self, _sleep) -> None:
+        bgm, calls = flaky(httpx.ReadTimeout, times=99)
+        with self.assertRaises(httpx.ReadTimeout):
+            bgm.collection("heng_xin", KAKE)
+        for lookup in (lambda: bgm.search("赌股求败"), lambda: bgm.episodes(KAKE), lambda: bgm.subject(KAKE)):
+            with self.assertRaises(BgmUnavailable):
+                lookup()
+        self.assertEqual(len(calls), 3)
+        self.assertIn("/v0/users/heng_xin/collections/", bgm.down)
+
+    def test_busy_answers_after_retries_also_mark_bgm_down(self, _sleep) -> None:
+        bgm, calls = flaky(503, times=99)
+        with self.assertRaises(httpx.HTTPStatusError):
+            bgm.search("赌股求败")
+        with self.assertRaises(BgmUnavailable):
+            bgm.episodes(KAKE)
+        self.assertEqual(len(calls), 3)
+
     def test_client_errors_are_not_retried(self, _sleep) -> None:
         bgm, calls = flaky(400)
         with self.assertRaises(httpx.HTTPStatusError):
@@ -93,7 +119,8 @@ class SyncDuringBgmOutageTests(unittest.TestCase):
         bgm, _ = flaky(httpx.ReadTimeout, times=3)
         progress = BgmProgress(FakeBgm(), "heng_xin", set())
         self.assertEqual(sync(Catalog(RECORD, bgm), progress, KAKE_10).candidates, [])
-        later = sync(Catalog(RECORD, bgm), progress, KAKE_10)
+        next_run = BgmClient(bgm._client)
+        later = sync(Catalog(RECORD, next_run), progress, KAKE_10)
         self.assertEqual([c.key[0] for c in later.candidates], [KAKE])
 
     def test_failed_episode_list_skips_that_subject(self, _sleep) -> None:
@@ -108,11 +135,69 @@ class SyncDuringBgmOutageTests(unittest.TestCase):
         self.assertEqual([c.key[0] for c in report.candidates], [NIA])
         self.assertEqual(report.unmatched, [])
 
-    def test_unreadable_bgm_progress_fails_the_run_instead_of_proposing_blindly(self, _sleep) -> None:
-        bgm, _ = flaky(500, times=99)
-        progress = BgmProgress(bgm, "heng_xin", set())
-        with self.assertRaises(httpx.HTTPStatusError):
-            sync(Catalog(RECORD, FakeBgm()), progress, NIA_10)
+    def test_unreadable_bgm_progress_skips_the_subject_instead_of_proposing_blindly(self, _sleep) -> None:
+        for failure in (500, httpx.ReadTimeout):
+            with self.subTest(failure=failure):
+                bgm, calls = flaky(failure, times=99)
+                progress = BgmProgress(bgm, "heng_xin", set())
+                report = sync(Catalog(RECORD, FakeBgm()), progress, NIA_10, KAKE_10)
+                self.assertEqual(report.candidates, [])
+                self.assertEqual(report.settled, frozenset())
+                self.assertEqual(report.skipped, 2)
+                self.assertEqual(len(calls), 3)
+
+    def test_progress_failure_on_one_subject_keeps_the_others(self, _sleep) -> None:
+        class OneBroken(FakeBgm):
+            def collection(self, username: str, subject_id: int):
+                if subject_id == KAKE:
+                    raise httpx.ReadTimeout("slow", request=httpx.Request("GET", "https://api.bgm.tv/x"))
+                return super().collection(username, subject_id)
+
+        bgm = OneBroken()
+        report = sync(Catalog(RECORD, bgm), BgmProgress(bgm, "heng_xin", set()), NIA_10, KAKE_10)
+        self.assertEqual([c.key[0] for c in report.candidates], [NIA])
+        self.assertEqual(report.skipped, 1)
+
+    def test_bgm_stall_costs_one_round_of_retries_not_one_per_subject(self, _sleep) -> None:
+        bgm, calls = flaky(httpx.ReadTimeout, times=99)
+        other = row("【4K超清】外星小偷里贝 第3话", "03", 1400, 1440, bvid="BVriebe", cid=3)
+        report = sync(Catalog(RECORD, bgm), BgmProgress(bgm, "heng_xin", set()), KAKE_10, other, NIA_10)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(report.candidates, [])
+
+
+class RunLogTests(unittest.TestCase):
+    def test_a_crash_ends_the_log_with_the_step_and_request_it_stalled_on(self) -> None:
+        def stall(args, step):
+            step("拉取 B 站观看历史")
+            raise httpx.ReadTimeout(
+                "The read operation timed out",
+                request=httpx.Request("GET", "https://api.bilibili.com/x/web-interface/history/cursor?access_key=SECRET"),
+            )
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(cli, "_sync", stall), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(cli.main([]), 1)
+        last = out.getvalue().splitlines()[-1]
+        self.assertEqual(last, "❌ 卡在「拉取 B 站观看历史」: ReadTimeout GET api.bilibili.com/x/web-interface/history/cursor")
+        self.assertIn("Traceback", err.getvalue())
+        log = err.getvalue() + out.getvalue()
+        self.assertEqual(error_from_log(log).splitlines()[-1], last)
+        self.assertNotIn("SECRET", push_text(Failure("B 站观看同步失败", error_from_log(log), "u")))
+
+    @patch("time.sleep")
+    def test_history_pages_are_retried(self, _sleep) -> None:
+        pages = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            pages.append(request)
+            if len(pages) == 1:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json={"code": 0, "data": {"list": [], "cursor": {}}})
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        self.assertEqual(list(fetch_history(client, "key", 0)), [])
+        self.assertEqual(len(pages), 2)
 
 
 if __name__ == "__main__":

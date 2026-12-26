@@ -29,6 +29,8 @@ jobs:
         working-directory: bilibili-api
         env:
           GITHUB_TOKEN: ${{ secrets.HX_DATA_PAT }}
+          # 经 tee 管道时 Python 默认整块缓冲, 不加这个日志全挤在最后一秒, 看不出卡在哪
+          PYTHONUNBUFFERED: "1"
         run: |
           set -o pipefail
           { uv sync && uv run bilibili-token-refresh; } 2>&1 | tee "$RUNNER_TEMP/refresh.log"
