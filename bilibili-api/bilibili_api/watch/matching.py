@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -27,8 +28,13 @@ COLLECTION_WATCHED = 2
 T = TypeVar("T")
 TRIES = 3
 BACKOFF_SECONDS = 2
-# bgm answers in well under a second; a read that takes 30 s is bgm stuck, not a big answer
-TIMEOUT = httpx.Timeout(30, connect=10)
+# search and subjects answer in under a second, but the per-user collection GET takes 0.4 to 42 s to its first byte
+# even after midnight (HX-Workflows#49), so a 30 s read timed out on its slow tail; 60 s covers it, connect stays short
+TIMEOUT = httpx.Timeout(60, connect=10)
+# bgm counts as down only after this many requests in a row used up their retries; one slow subject is not an outage
+DOWN_AFTER = 3
+# no bgm request starts after this long into the run; one in flight adds at most 3 x 60 s, inside the 20 minute limit
+RUN_BUDGET_SECONDS = 10 * 60
 
 
 def normalize(name: str) -> str:
@@ -77,28 +83,47 @@ class SkippedLookup(Exception):
 
 
 class BgmUnavailable(httpx.TransportError):
-    """bgm already failed every retry once this run, so later requests fail at once instead of each waiting out the retries"""
+    """bgm failed DOWN_AFTER requests in a row or the run's bgm budget is spent, so later requests fail at once
+    instead of each waiting out the retries"""
 
 
 class BgmClient:
     """Connection errors, timeouts, 429 and 5xx are retried a few times; the last failure is raised.
-    After one request has used up its retries bgm counts as down for the rest of the run (one client per run)"""
+    bgm counts as down for the rest of the run (one client per run) after DOWN_AFTER requests in a row used up their
+    retries, or once RUN_BUDGET_SECONDS went by; a request that gets through resets the count"""
 
-    def __init__(self, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        budget: float = RUN_BUDGET_SECONDS,
+    ) -> None:
         self._client = client or httpx.Client(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+        self._clock = clock
+        self._deadline = clock() + budget
+        self._failed_in_row = 0
         self.down: str | None = None
+
+    def _failed(self, reason: str) -> None:
+        self._failed_in_row += 1
+        if self._failed_in_row >= DOWN_AFTER:
+            self.down = f"连续 {self._failed_in_row} 个请求都失败, 最后是 {reason}"
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         url = f"{BGM_API}{path}"
+        if not self.down and self._clock() >= self._deadline:
+            self.down = f"本次运行 bgm 查询已超过 {RUN_BUDGET_SECONDS // 60} 分钟"
         if self.down:
             raise BgmUnavailable(f"bgm 本次运行已判定不可用 ({self.down})", request=httpx.Request(method, url))
         try:
             resp = send_with_retry(self._client, method, url, TRIES, BACKOFF_SECONDS, **kwargs)
         except httpx.TransportError as e:
-            self.down = f"{where(e)} 连试 {TRIES} 次"
+            self._failed(f"{where(e)} 连试 {TRIES} 次")
             raise
         if resp.status_code == 429 or resp.status_code >= 500:
-            self.down = f"HTTP {resp.status_code} {method} {path} 连试 {TRIES} 次"
+            self._failed(f"HTTP {resp.status_code} {method} {path} 连试 {TRIES} 次")
+        else:
+            self._failed_in_row = 0
         return resp
 
     def search(self, keyword: str) -> list[dict[str, Any]]:
