@@ -32,6 +32,7 @@ class CandidateReport:
     candidates: list[EpisodeCandidate]
     unmatched: list[Unmatched]
     settled: frozenset[EpisodeKey]
+    skipped: int = 0
 
 
 def _verdict(group: _Group, config: WatchConfig) -> tuple[int, int, float, Verdict | None]:
@@ -65,12 +66,14 @@ def build_candidates(
     video_names: Callable[[WatchSample], Iterable[str]] = lambda _: (),
 ) -> CandidateReport:
     """settled holds watched episodes that bgm or the archive already account for; video_names is asked only when the title does not match;
+    skipped counts samples left for the next run because a bgm lookup, the collection state included, failed;
     History keeps one row per official season and autoplay moves it on, so episodes before the one an official row reached count as watched,
     and the reached one too when it was played through and looped"""
     groups: dict[EpisodeKey, _Group] = {}
     settled: set[EpisodeKey] = set()
     official: dict[int, list[tuple[Subject, Episode, WatchSample]]] = {}
     unmatched: dict[tuple[str, int], Unmatched] = {}
+    skipped = 0
     for sample in samples:
         parsed = parse_episode(sample, config)
         if parsed is None:
@@ -78,7 +81,9 @@ def build_candidates(
         try:
             subject = catalog.match(parsed.name) or catalog.match_any(video_names(sample))
             episode = catalog.episode(subject, parsed.number) if subject else None
+            counted = bool(subject and episode) and progress(subject.id).counts(episode.sort)
         except SkippedLookup:
+            skipped += 1
             continue
         if subject is None or episode is None:
             found = Unmatched(
@@ -97,7 +102,7 @@ def build_candidates(
         if sample.business == "pgc" and sample.badge in ANIME_BADGES:
             official.setdefault(subject.id, []).append((subject, episode, sample))
         key = (subject.id, episode.id)
-        if key in decided or progress(subject.id).counts(episode.sort):
+        if key in decided or counted:
             settled.add(key)
             continue
         groups.setdefault(key, _Group(subject, episode)).samples.append(sample)
@@ -117,9 +122,13 @@ def build_candidates(
     for seen in official.values():
         subject, reached, last = max(seen, key=lambda r: r[1].sort)
         top = reached.sort
-        for episode in catalog.episodes(subject):
+        try:
+            season, state = catalog.episodes(subject), progress(subject.id)
+        except SkippedLookup:
+            continue
+        for episode in season:
             key = (subject.id, episode.id)
-            if not 0 < episode.sort <= top or key in listed | decided or progress(subject.id).counts(episode.sort):
+            if not 0 < episode.sort <= top or key in listed | decided or state.counts(episode.sort):
                 continue
             seconds = episode.seconds or config.thresholds.fallback_episode_seconds
             if episode.sort < top:
@@ -147,4 +156,4 @@ def build_candidates(
                 )
     candidates.sort(key=lambda c: (c.subject_name, c.sort))
     unmatched_list = sorted(unmatched.values(), key=lambda u: (u.name, u.number))
-    return CandidateReport(candidates, unmatched_list, frozenset(settled))
+    return CandidateReport(candidates, unmatched_list, frozenset(settled), skipped)

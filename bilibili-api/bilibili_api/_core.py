@@ -47,6 +47,48 @@ DEFAULT_HEADERS = {
 }
 
 
+RETRY_TRIES = 3
+RETRY_BACKOFF = 2.0
+
+
+def retryable(resp: httpx.Response) -> bool:
+    """429 and 5xx are the server being busy, not a wrong request"""
+    return resp.status_code == 429 or resp.status_code >= 500
+
+
+def where(e: Exception) -> str:
+    """Exception type plus method, host and path; the query is left out because B 站 signs access_key into it"""
+    request = getattr(e, "_request", None)
+    if isinstance(e, httpx.HTTPStatusError):
+        request = e.request
+        name = f"HTTP {e.response.status_code}"
+    else:
+        name = type(e).__name__
+    if request is None:
+        if isinstance(e, RuntimeError) and str(e):
+            return str(e)[:200]
+        return f"{name}: {str(e)[:200]}" if str(e) else name
+    return f"{name} {request.method} {request.url.host}{request.url.path}"
+
+
+def send_with_retry(
+    client: httpx.Client, method: str, url: str, tries: int = RETRY_TRIES, backoff: float = RETRY_BACKOFF, **kwargs
+) -> httpx.Response:
+    """Only for idempotent requests: connection errors, timeouts, 429 and 5xx are retried after backoff, 2 x attempt seconds;
+    the last exception is raised, and a last 429/5xx answer goes back to the caller to raise_for_status"""
+    for attempt in range(1, tries + 1):
+        try:
+            resp = client.request(method, url, **kwargs)
+        except httpx.TransportError:
+            if attempt == tries:
+                raise
+        else:
+            if attempt == tries or not retryable(resp):
+                return resp
+        time.sleep(backoff * attempt)
+    raise AssertionError("unreachable")
+
+
 def make_client(timeout: int = 30) -> httpx.Client:
     """创建已配置好 UA/Referer 的 httpx Client"""
     return httpx.Client(
@@ -94,7 +136,7 @@ class WBISigner:
         self.img_key = img_key
         self.sub_key = sub_key
 
-    def sign_params(self, params: dict, ts: Optional[int] = None) -> dict:
+    def sign_params(self, params: dict, ts: int | None = None) -> dict:
         if not self.img_key or not self.sub_key:
             return params
         if ts is None:

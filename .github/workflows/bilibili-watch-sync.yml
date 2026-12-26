@@ -36,6 +36,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.HX_DATA_PAT }}
           ANIME_GITHUB_TOKEN: ${{ secrets.HYGIENE_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          # 经 tee 管道时 Python 默认整块缓冲, 不加这个日志全挤在最后一秒, 看不出卡在哪
+          PYTHONUNBUFFERED: "1"
         run: |
           set -o pipefail
           { uv sync && uv run bilibili-watch-sync $DRY_RUN; } 2>&1 | tee "$RUNNER_TEMP/watch.log"

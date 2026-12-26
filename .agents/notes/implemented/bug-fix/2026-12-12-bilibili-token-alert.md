@@ -23,6 +23,8 @@ Decision-ID: bilibili-token-alert
 
 GitHub 调用放在 `bilibili-api/bilibili_api/github.py` 的小客户端里, 观看同步发确认 issue 时复用. 客户端对 429, 5xx 和连接错误退避重试 (2, 4, 8 秒, 有 `Retry-After` 按它, 最多 60 秒), 4 次都失败才报错; GitHub 一次瞬时 503 曾让观看同步整次失败并开告警 (HX-Workflows#28, #29). POST 重试在 GitHub 已受理却回 5xx 时可能多一条评论, 比整次失败好
 
+保活遇到网络错误 (超时, 连不上) 和刷新被拒同样处理: 刷新 POST 不重试 (超时时 B 站可能已换过 token), 改用 nav 检查现有 token, 仍能登录就保留并以 0 退出; nav 是 GET, 用 `bilibili_api/_core.py` 的 `send_with_retry` 重试; 连 nav 也连不上才以 1 退出, 输出 `❌ 连不上 B 站` 加异常, 方法和不带查询串的主机路径, 不再是一段裸 traceback (HX-Workflows 观看同步 ReadTimeout 排查时一起扫出). 工作流设 `PYTHONUNBUFFERED=1`, 日志按时间落下
+
 ## Alternatives considered
 
 - 告警推到 Telegram (TG Orchestrator 已有 bot): 现成, 但主人要求告警统一进自己的 HX-AIOA

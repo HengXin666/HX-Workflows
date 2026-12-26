@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -11,6 +10,7 @@ from typing import Any, Protocol, TypeVar
 
 import httpx
 
+from .._core import send_with_retry, where
 from .models import Episode, EpisodeKey, Progress, Subject
 
 BGM_API = "https://api.bgm.tv"
@@ -27,6 +27,8 @@ COLLECTION_WATCHED = 2
 T = TypeVar("T")
 TRIES = 3
 BACKOFF_SECONDS = 2
+# bgm answers in well under a second; a read that takes 30 s is bgm stuck, not a big answer
+TIMEOUT = httpx.Timeout(30, connect=10)
 
 
 def normalize(name: str) -> str:
@@ -74,27 +76,30 @@ class SkippedLookup(Exception):
     """bgm could not be reached for this name or subject; the sample is left for the next run, not reported unmatched"""
 
 
-def _transient(resp: httpx.Response) -> bool:
-    return resp.status_code == 429 or resp.status_code >= 500
+class BgmUnavailable(httpx.TransportError):
+    """bgm already failed every retry once this run, so later requests fail at once instead of each waiting out the retries"""
 
 
 class BgmClient:
-    """Connection errors, timeouts, 429 and 5xx are retried a few times; the last failure is raised"""
+    """Connection errors, timeouts, 429 and 5xx are retried a few times; the last failure is raised.
+    After one request has used up its retries bgm counts as down for the rest of the run (one client per run)"""
 
     def __init__(self, client: httpx.Client | None = None) -> None:
-        self._client = client or httpx.Client(timeout=30, headers={"User-Agent": USER_AGENT})
+        self._client = client or httpx.Client(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+        self.down: str | None = None
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         url = f"{BGM_API}{path}"
-        for attempt in range(1, TRIES):
-            try:
-                resp = self._client.request(method, url, **kwargs)
-                if not _transient(resp):
-                    return resp
-            except httpx.TransportError:
-                pass
-            time.sleep(BACKOFF_SECONDS * attempt)
-        return self._client.request(method, url, **kwargs)
+        if self.down:
+            raise BgmUnavailable(f"bgm 本次运行已判定不可用 ({self.down})", request=httpx.Request(method, url))
+        try:
+            resp = send_with_retry(self._client, method, url, TRIES, BACKOFF_SECONDS, **kwargs)
+        except httpx.TransportError as e:
+            self.down = f"{where(e)} 连试 {TRIES} 次"
+            raise
+        if resp.status_code == 429 or resp.status_code >= 500:
+            self.down = f"HTTP {resp.status_code} {method} {path} 连试 {TRIES} 次"
+        return resp
 
     def search(self, keyword: str) -> list[dict[str, Any]]:
         body = {"keyword": keyword, "filter": {"type": [2]}}
@@ -144,7 +149,8 @@ def _episodes(raw: list[dict[str, Any]]) -> tuple[Episode, ...]:
 
 
 def _reason(e: httpx.HTTPError) -> str:
-    return f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+    """bgm urls carry no secrets, so the method and path are shown to tell which lookup stalled"""
+    return where(e)
 
 
 class Catalog:
@@ -180,7 +186,7 @@ class Catalog:
             return lookup()
         except httpx.HTTPError as e:
             self._failed.add(key)
-            print(f"⚠️ bgm {key} 失败 ({_reason(e)}), 本次运行跳过, 下次重试")
+            print(f"⚠️ bgm {key} 失败 ({_reason(e)}), 本次运行跳过, 下次重试", flush=True)
             raise SkippedLookup(key) from e
 
     def match_any(self, names: Iterable[str]) -> Subject | None:
@@ -221,17 +227,29 @@ class Catalog:
 
 
 class BgmProgress:
-    """Live collection state per subject; ep_status is a count, so episodes confirmed from the archive are taken out and the rest is read as episodes 1 to n"""
+    """Live collection state per subject; ep_status is a count, so episodes confirmed from the archive are taken out and the rest is read as episodes 1 to n;
+    A subject whose state cannot be read raises SkippedLookup, so none of its episodes is proposed blindly this run"""
 
     def __init__(self, bgm: Bgm, username: str, confirmed: set[EpisodeKey]) -> None:
         self._bgm = bgm
         self._username = username
         self._confirmed = Counter(sid for sid, _ in confirmed)
         self._cache: dict[int, Progress] = {}
+        self._failed: set[int] = set()
+
+    def _read(self, subject_id: int) -> dict[str, Any] | None:
+        if subject_id in self._failed:
+            raise SkippedLookup(f"收藏 {subject_id}")
+        try:
+            return self._bgm.collection(self._username, subject_id)
+        except httpx.HTTPError as e:
+            self._failed.add(subject_id)
+            print(f"⚠️ bgm 收藏 {subject_id} 读取失败 ({_reason(e)}), 这部番本次不提出, 下次重试", flush=True)
+            raise SkippedLookup(f"收藏 {subject_id}") from e
 
     def __call__(self, subject_id: int) -> Progress:
         if subject_id not in self._cache:
-            raw = self._bgm.collection(self._username, subject_id)
+            raw = self._read(subject_id)
             self._cache[subject_id] = (
                 Progress()
                 if raw is None
