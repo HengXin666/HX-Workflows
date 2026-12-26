@@ -73,6 +73,8 @@ class Ledger:
     samples: dict[SampleKey, WatchSample] = field(default_factory=dict)
     video_names: dict[str, list[str]] = field(default_factory=dict)
     version: int = LEDGER_VERSION
+    # runs in a row in which bgm was down; a slow evening passes as a warning, a long outage fails the run so it alerts
+    bgm_down_runs: int = 0
 
     def add(self, sample: WatchSample) -> None:
         self.high_water = max(self.high_water, sample.view_at)
@@ -87,6 +89,7 @@ class Ledger:
             "high_water": self.high_water,
             "samples": [asdict(s) for s in rows],
             "video_names": self.video_names,
+            "bgm_down_runs": self.bgm_down_runs,
         }
 
     @classmethod
@@ -95,6 +98,7 @@ class Ledger:
             high_water=int(raw.get("high_water", 0)),
             video_names=dict(raw.get("video_names", {})),
             version=int(raw.get("version", 1)),
+            bgm_down_runs=int(raw.get("bgm_down_runs", 0)),
         )
         for row in raw.get("samples", []):
             sample = WatchSample(**row)
