@@ -58,7 +58,7 @@
 | `apt_packages` | 空 | Linux 额外包 |
 | `compiler_cache` | `ccache` | `ccache` / `sccache` (本地目录 + actions/cache) / `sccache-gha` (GHA 缓存后端) / `none` |
 | `cache_max_size` | `500M` | 每条腿编译缓存上限 |
-| `headless` | `offscreen` | `offscreen` 导出 `QT_QPA_PLATFORM=offscreen`; `xvfb` 装 Xvfb, 测试包在 `xvfb-run` 里, 并把前缀放进 `$HXCI_DISPLAY`; `none` 不处理 |
+| `headless` | `offscreen` | `offscreen` 导出 `QT_QPA_PLATFORM=offscreen`; `xvfb` 装 Xvfb, 测试包在 `xvfb-run` 里, 并把包装脚本的路径放进 `$HXCI_DISPLAY` (不加引号当命令前缀用); `none` 不处理 |
 | `test_shards` | `1` | 大于 1 时构建树上传, 每条腿再开 N 个 test 任务按 `ctest -I k,,N` 分片; 仅 CMake, 仅 Linux/macOS |
 | `ctest_args` | 空 | 追加到 ctest, 如 `-L fast` 或 `--repeat until-pass:2` |
 | `post_build` | 空 | 测试后在源码根跑的 bash, 可用 `HXCI_BUILD_DIR`, `HXCI_ARTIFACTS_DIR`, `HXCI_DISPLAY`, `HXCI_COMPILER`, `HXCI_VARIANT`, `HXCI_LEG` |

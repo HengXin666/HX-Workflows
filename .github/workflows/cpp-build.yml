@@ -204,7 +204,11 @@ jobs:
           set -euo pipefail
           pkgs="$APT_PACKAGES"; display=""
           if [ "$HEADLESS" = xvfb ]; then
-            pkgs="$pkgs xvfb xauth"; display='xvfb-run -a -s "-screen 0 1600x1000x24"'
+            # 包成一个脚本, post_build 里不加引号的 $HXCI_DISPLAY 才不会被拆词
+            pkgs="$pkgs xvfb xauth"; display="$RUNNER_TEMP/hxci-bin/hxci-display"
+            mkdir -p "${display%/*}"
+            printf '#!/usr/bin/env bash\nexec xvfb-run -a -s "-screen 0 1600x1000x24" "$@"\n' > "$display"
+            chmod +x "$display"
           fi
           if [ "$COMPILER_CACHE" = ccache ]; then
             case "$RUNNER_OS" in
