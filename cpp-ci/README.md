@@ -16,4 +16,5 @@ cpp-ci/bin/hxci submit HengXin666/HX-UI-Qt --diff --build-type Debug
 | `profiles/` | 投递时每个仓库的默认配置 |
 | `examples/` | 调用示例 |
 | `selftest/` | cpp-selftest 工作流用的最小 CMake 项目 |
+| `try/` | 探索期临时: 在分支 explore/generic-cpp-ci 上改 `deliver.json` 并推送, 就按它投递一次; 合入 main 前删掉 |
 | `tests/` | `python3 -m unittest discover -s cpp-ci/tests` |
