@@ -2,6 +2,14 @@
 name: C++ 通用构建自测
 
 on:
+  # 临时: 探索分支上推送就跑, 合入 main 前删掉 (workflow_dispatch 只认默认分支上的文件)
+  push:
+    branches: [explore/generic-cpp-ci]
+    paths:
+      - cpp-ci/**
+      - "!cpp-ci/try/**"
+      - .github/workflows/cpp-build.yml
+      - .github/workflows/cpp-selftest.yml
   pull_request:
     paths:
       - cpp-ci/**
