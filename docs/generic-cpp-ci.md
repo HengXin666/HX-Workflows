@@ -85,7 +85,7 @@
 
 | 缓存 | 机制 | key | restore-keys |
 |---|---|---|---|
-| 编译缓存 | ccache 或 sccache, 目录 `.hxci/ccache`, `CCACHE_BASEDIR` 设为工作区使路径无关, `CCACHE_COMPILERCHECK=content`; `actions/cache/restore` + `actions/cache/save`, 失败的构建也保存 | `hxci-cc-<repo>-<leg>-<run_id>-<attempt>` | `hxci-cc-<repo>-<leg>-`, 再退到 `hxci-cc-<repo>-<os>-<compiler>-` |
+| 编译缓存 | ccache 或 sccache, 目录 `.hxci/ccache`, `CCACHE_BASEDIR` 设为工作区使路径无关, `CCACHE_COMPILERCHECK=content`; `actions/cache/restore` + `actions/cache/save`, 失败的构建也保存 | `hxci-cc-<工具>-<repo>-<leg>-<run_id>-<attempt>` | `hxci-cc-<工具>-<repo>-<leg>-`, 再退到 `hxci-cc-<工具>-<repo>-<os>-<compiler>-` |
 | Qt | jurplel/install-qt-action `cache: true` | `hxci-qt-<runner.os>` 前缀 + 版本, arch, 模块 | 由 action 处理 |
 | vcpkg | 二进制缓存 `VCPKG_BINARY_SOURCES=files,<temp>/vcpkg-bin` | `hxci-vcpkg-<os>-<compiler>-<hash(vcpkg.json, vcpkg-configuration.json)>` | `hxci-vcpkg-<os>-<compiler>-` |
 | Conan | `~/.conan2/p` | `hxci-conan-<leg>-<hash(conanfile)>` | `hxci-conan-<leg>-` |

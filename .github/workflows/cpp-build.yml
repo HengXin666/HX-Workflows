@@ -254,7 +254,6 @@ jobs:
           if [ -n "$launcher" ]; then
             echo "CMAKE_C_COMPILER_LAUNCHER=$launcher" >> "$GITHUB_ENV"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=$launcher" >> "$GITHUB_ENV"
-            "$launcher" --zero-stats >/dev/null || true
           fi
           echo "HXCI_LAUNCHER=$launcher" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc 2>/dev/null || sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
@@ -265,10 +264,15 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .hxci/ccache
-          key: hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # key 带缓存工具: 缓存 key 不分大小写, 否则 gcc-Debug 会取到 preset debug 腿的 sccache 目录
+          key: hxci-cc-${{ env.HXCI_CACHE }}-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-
-            hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.os }}-${{ matrix.compiler }}-
+            hxci-cc-${{ env.HXCI_CACHE }}-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-
+            hxci-cc-${{ env.HXCI_CACHE }}-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.os }}-${{ matrix.compiler }}-
+
+      - name: 编译缓存统计清零
+        if: env.HXCI_LAUNCHER != ''
+        run: '"$HXCI_LAUNCHER" --zero-stats >/dev/null || true'
 
       - name: CPM 源码缓存
         if: fromJSON(needs.plan.outputs.cfg).deps.cpm
