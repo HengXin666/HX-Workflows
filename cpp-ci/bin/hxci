@@ -96,8 +96,12 @@ submit() {
 
     local patch=""
     if [ -n "$diff_base" ]; then
-        patch=$(git diff --binary "$diff_base" | gzip -9n | base64 | tr -d '\n')
         [ -n "$ref" ] || ref=$(git rev-parse "$diff_base")
+        if git diff --quiet "$diff_base"; then
+            echo "hxci: 相对 $diff_base 没有改动, 只投递 $ref" >&2
+        else
+            patch=$(git diff --binary "$diff_base" | gzip -9n | base64 | tr -d '\n')
+        fi
     elif [ -n "$patch_file" ]; then
         patch=$(cat -- "$patch_file" | gzip -9n | base64 | tr -d '\n')
     fi
