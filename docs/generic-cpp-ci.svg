@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 560" width="1100" height="560" font-family="'Noto Sans CJK SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#64748b"/>
+    </marker>
+    <style>
+      .box{fill:#ffffff;stroke:#cbd5e1;stroke-width:1.2}
+      .grp{fill:#f8fafc;stroke:#e2e8f0;stroke-width:1.2}
+      .hd{font-weight:700;fill:#0f172a;font-size:14px}
+      .t{fill:#1e293b}
+      .m{fill:#64748b;font-size:12px}
+      .ln{stroke:#64748b;stroke-width:1.4;fill:none;marker-end:url(#a)}
+      .dl{stroke:#94a3b8;stroke-width:1.2;fill:none;stroke-dasharray:5 4;marker-end:url(#a)}
+      .acc{fill:#eef2ff;stroke:#818cf8;stroke-width:1.2}
+      .ok{fill:#ecfdf5;stroke:#34d399;stroke-width:1.2}
+      .cache{fill:#fff7ed;stroke:#fb923c;stroke-width:1.2}
+    </style>
+  </defs>
+  <rect width="1100" height="560" fill="#ffffff"/>
+  <text x="24" y="34" class="hd" font-size="18">hxci: 通用 C++ 构建流水线</text>
+  <text x="24" y="54" class="m">两个入口, 一条可复用工作流, 编译在 GitHub 托管 runner 上</text>
+
+  <!-- entries -->
+  <rect x="24" y="80" width="250" height="440" rx="10" class="grp"/>
+  <text x="40" y="104" class="hd">入口</text>
+
+  <rect x="40" y="120" width="218" height="96" rx="8" class="box"/>
+  <text x="54" y="144" class="t" font-weight="600">调用: 仓库自己的 CI</text>
+  <text x="54" y="166" class="m">push / pull_request</text>
+  <text x="54" y="184" class="m">uses: HX-Workflows/.github/</text>
+  <text x="54" y="200" class="m">workflows/cpp-build.yml@main</text>
+
+  <rect x="40" y="236" width="218" height="70" rx="8" class="acc"/>
+  <text x="54" y="260" class="t" font-weight="600">hxci submit owner/repo</text>
+  <text x="54" y="280" class="m">--ref | --diff | --patch</text>
+  <text x="54" y="296" class="m">gh workflow run</text>
+
+  <rect x="40" y="326" width="218" height="96" rx="8" class="box"/>
+  <text x="54" y="350" class="t" font-weight="600">cpp-deliver.yml</text>
+  <text x="54" y="372" class="m">workflow_dispatch</text>
+  <text x="54" y="390" class="m">只收公开仓库</text>
+  <text x="54" y="408" class="m">档案 profiles/ + options</text>
+
+  <path d="M149 306 L149 322" class="ln"/>
+
+  <rect x="40" y="442" width="218" height="62" rx="8" class="ok"/>
+  <text x="54" y="466" class="t" font-weight="600">hxci 取回结果</text>
+  <text x="54" y="486" class="m">gh run watch + gh run download</text>
+
+  <!-- cpp-build -->
+  <rect x="306" y="80" width="500" height="440" rx="10" class="grp"/>
+  <text x="322" y="104" class="hd">cpp-build.yml (workflow_call)</text>
+
+  <rect x="322" y="120" width="468" height="62" rx="8" class="box"/>
+  <text x="336" y="144" class="t" font-weight="600">plan</text>
+  <text x="336" y="166" class="m">检出 + 补丁, 合并 默认 &lt; .hxci.json &lt; config &lt; 输入, 识别 CMake/Meson/xmake</text>
+
+  <rect x="322" y="204" width="468" height="140" rx="8" class="box"/>
+  <text x="336" y="228" class="t" font-weight="600">build 矩阵: os × compiler × build_type 或 preset</text>
+  <rect x="336" y="242" width="140" height="86" rx="6" class="acc"/>
+  <text x="348" y="264" class="t" font-size="12">ubuntu gcc Release</text>
+  <text x="348" y="284" class="m">configure</text>
+  <text x="348" y="300" class="m">build (ccache)</text>
+  <text x="348" y="316" class="m">ctest --parallel</text>
+  <rect x="486" y="242" width="140" height="86" rx="6" class="acc"/>
+  <text x="498" y="264" class="t" font-size="12">ubuntu clang Release</text>
+  <text x="498" y="284" class="m">configure</text>
+  <text x="498" y="300" class="m">build (ccache)</text>
+  <text x="498" y="316" class="m">post_build 截图</text>
+  <rect x="636" y="242" width="140" height="86" rx="6" class="acc"/>
+  <text x="648" y="264" class="t" font-size="12">windows gcc</text>
+  <text x="648" y="284" class="m">gcc 不上 Windows</text>
+  <text x="648" y="300" class="m">在 plan 里跳过</text>
+
+  <rect x="322" y="366" width="468" height="62" rx="8" class="box"/>
+  <text x="336" y="390" class="t" font-weight="600">test 分片 (test_shards &gt; 1)</text>
+  <text x="336" y="412" class="m">下载构建树, ctest -I k,,N, 每片一个任务</text>
+
+  <rect x="322" y="450" width="468" height="54" rx="8" class="ok"/>
+  <text x="336" y="474" class="t" font-weight="600">summary</text>
+  <text x="336" y="492" class="m">summary.json, 输出 conclusion</text>
+
+  <path d="M556 182 L556 200" class="ln"/>
+  <path d="M556 344 L556 362" class="ln"/>
+  <path d="M556 428 L556 446" class="ln"/>
+
+  <!-- entry to build -->
+  <path d="M258 168 L318 150" class="ln"/>
+  <path d="M258 374 L290 374 L290 160 L318 158" class="ln"/>
+
+  <!-- caches and artifacts -->
+  <rect x="838" y="80" width="238" height="250" rx="10" class="grp"/>
+  <text x="854" y="104" class="hd">actions/cache (每仓库 10 GB)</text>
+  <rect x="854" y="120" width="206" height="42" rx="6" class="cache"/>
+  <text x="866" y="146" class="t" font-size="12">ccache / sccache: repo-leg-run</text>
+  <rect x="854" y="170" width="206" height="42" rx="6" class="cache"/>
+  <text x="866" y="196" class="t" font-size="12">Qt: install-qt-action cache</text>
+  <rect x="854" y="220" width="206" height="42" rx="6" class="cache"/>
+  <text x="866" y="246" class="t" font-size="12">vcpkg / Conan / CPM</text>
+  <text x="854" y="286" class="m">restore-keys 退到同腿, 再退到</text>
+  <text x="854" y="304" class="m">同 os + 编译器的最近一份</text>
+
+  <rect x="838" y="350" width="238" height="170" rx="10" class="grp"/>
+  <text x="854" y="374" class="hd">产物</text>
+  <text x="854" y="400" class="t" font-size="12">hxci-logs-&lt;leg&gt;</text>
+  <text x="854" y="418" class="m">configure/build/test 日志, junit.xml</text>
+  <text x="854" y="444" class="t" font-size="12">hxci-out-&lt;leg&gt;</text>
+  <text x="854" y="462" class="m">截图等 post_build 产物</text>
+  <text x="854" y="488" class="t" font-size="12">hxci-summary</text>
+  <text x="854" y="506" class="m">总结论</text>
+
+  <path d="M790 274 L834 200" class="dl"/>
+  <path d="M790 300 L834 420" class="ln"/>
+  <path d="M790 478 L834 478" class="ln"/>
+  <path d="M838 500 L812 530 L160 530 L150 508" class="ln"/>
+</svg>

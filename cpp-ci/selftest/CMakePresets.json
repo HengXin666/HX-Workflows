@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/preset-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    }
+  ],
+  "buildPresets": [{ "name": "debug", "configurePreset": "debug" }],
+  "testPresets": [{ "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } }]
+}

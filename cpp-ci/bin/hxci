@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# hxci: 把一个仓库的 ref 或补丁投递到 HX-Workflows 的 cpp-deliver 工作流, 等结果并取回日志与产物
+set -euo pipefail
+
+WORKFLOWS_REPO="${HXCI_WORKFLOWS_REPO:-HengXin666/HX-Workflows}"
+WORKFLOW="cpp-deliver.yml"
+PATCH_LIMIT=60000
+
+usage() {
+    cat <<'EOF'
+用法:
+  hxci submit <owner/repo> [选项]      投递, 默认等待完成并下载产物
+  hxci watch <run-id>                  等一次运行结束
+  hxci fetch <run-id> [--out DIR]      下载一次运行的全部产物和失败日志
+
+submit 选项:
+  --ref REF            目标分支, 标签或提交 (需已推到 GitHub), 默认目标仓库默认分支
+  --patch FILE         应用这个补丁 (git diff / git format-patch 输出), - 表示 stdin
+  --diff [BASE]        用当前目录 git diff BASE (默认 HEAD, 含暂存) 作为补丁
+  --patch-url URL      补丁地址, 大补丁用这个
+  --preset NAME        CMake configure preset, 可重复
+  --build-type T       Release / Debug / RelWithDebInfo, 可重复
+  --os LABEL           runner 标签, 可重复
+  --compiler C         gcc, clang, gcc-14, msvc, appleclang, 可重复
+  --set KEY=VALUE      任意配置键, 可重复 (见 docs/generic-cpp-ci.md)
+  --lane NAME          并发车道, 同车道新投递取消旧的
+  --no-watch           投递后立即返回运行编号
+  --out DIR            产物目录, 默认 $XDG_CACHE_HOME/hxci/<投递编号>
+  --dry-run            只打印将要执行的 gh 命令
+EOF
+}
+
+die() {
+    echo "hxci: $*" >&2
+    exit 2
+}
+
+need() { command -v "$1" >/dev/null || die "缺少 $1"; }
+
+find_run() {
+    local id="$1" run=""
+    for _ in $(seq 1 30); do
+        run=$(gh run list -R "$WORKFLOWS_REPO" --workflow "$WORKFLOW" --event workflow_dispatch --limit 30 \
+            --json databaseId,displayTitle --jq ".[] | select(.displayTitle | endswith(\" $id\")) | .databaseId" |
+            head -n1)
+        [ -n "$run" ] && break
+        sleep 2
+    done
+    [ -n "$run" ] || die "60 秒内没找到投递 $id 对应的运行"
+    echo "$run"
+}
+
+fetch() {
+    local run="$1" out="$2"
+    mkdir -p "$out"
+    gh run download "$run" -R "$WORKFLOWS_REPO" -D "$out" || echo "hxci: 部分产物下载失败" >&2
+    gh run view "$run" -R "$WORKFLOWS_REPO" --log-failed >"$out/failed.log" 2>/dev/null || true
+    [ -s "$out/failed.log" ] || rm -f "$out/failed.log"
+    local summary="$out/hxci-summary/summary.json"
+    echo "产物: $out"
+    [ -f "$summary" ] && jq -r '"结论: \(.conclusion)", (.jobs | to_entries[] | "  \(.key): \(.value)")' "$summary"
+    find "$out" -name junit.xml -print0 | xargs -0 -r grep -ho 'failures="[0-9]*"' | sort | uniq -c || true
+}
+
+submit() {
+    local repo="${1:-}"
+    [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "第一个参数应是 owner/repo"
+    shift
+    local ref="" patch_file="" patch_url="" lane="" out="" watch=1 dry=0 diff_base=""
+    local opts='{}'
+    add_list() { opts=$(jq -c --arg k "$1" --arg v "$2" '.[$k] = ((.[$k] // "") + (if (.[$k] // "") == "" then "" else "," end) + $v)' <<<"$opts"); }
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --ref) ref="$2"; shift ;;
+        --patch) patch_file="$2"; shift ;;
+        --diff)
+            diff_base=HEAD
+            if [ $# -gt 1 ] && [[ "$2" != --* ]]; then diff_base="$2"; shift; fi ;;
+        --patch-url) patch_url="$2"; shift ;;
+        --preset) add_list presets "$2"; shift ;;
+        --build-type) add_list build_types "$2"; shift ;;
+        --os) add_list os "$2"; shift ;;
+        --compiler) add_list compilers "$2"; shift ;;
+        --set)
+            [[ "$2" == *=* ]] || die "--set 需要 KEY=VALUE"
+            opts=$(jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '.[$k] = $v' <<<"$opts"); shift ;;
+        --lane) lane="$2"; shift ;;
+        --no-watch) watch=0 ;;
+        --out) out="$2"; shift ;;
+        --dry-run) dry=1 ;;
+        -h | --help) usage; exit 0 ;;
+        *) die "不认识的选项 $1" ;;
+        esac
+        shift
+    done
+
+    local patch=""
+    if [ -n "$diff_base" ]; then
+        [ -n "$ref" ] || ref=$(git rev-parse "$diff_base")
+        if git diff --quiet "$diff_base"; then
+            echo "hxci: 相对 $diff_base 没有改动, 只投递 $ref" >&2
+        else
+            patch=$(git diff --binary "$diff_base" | gzip -9n | base64 | tr -d '\n')
+        fi
+    elif [ -n "$patch_file" ]; then
+        patch=$(cat -- "$patch_file" | gzip -9n | base64 | tr -d '\n')
+    fi
+    if [ ${#patch} -gt $PATCH_LIMIT ]; then
+        die "补丁压缩后 ${#patch} 字符, 超过 $PATCH_LIMIT; 请推一个分支用 --ref, 或上传后用 --patch-url"
+    fi
+
+    local id
+    id="hxci-$(date +%Y%m%d%H%M%S)-$RANDOM"
+    out="${out:-${XDG_CACHE_HOME:-$HOME/.cache}/hxci/$id}"
+    local -a cmd=(gh workflow run "$WORKFLOW" -R "$WORKFLOWS_REPO" -f "repo=$repo" -f "ref=$ref"
+        -f "patch_url=$patch_url" -f "options=$opts" -f "lane=$lane" -f "delivery_id=$id")
+    if [ "$dry" = 1 ]; then
+        printf '%q ' "${cmd[@]}"
+        echo "-f patch=<${#patch} 字符>"
+        return 0
+    fi
+    need gh
+    "${cmd[@]}" -f "patch=$patch" >/dev/null
+    local run
+    run=$(find_run "$id")
+    echo "投递 $id -> https://github.com/$WORKFLOWS_REPO/actions/runs/$run"
+    if [ "$watch" = 0 ]; then
+        echo "$run"
+        return 0
+    fi
+    local rc=0
+    gh run watch "$run" -R "$WORKFLOWS_REPO" --exit-status --interval 15 >/dev/null || rc=$?
+    fetch "$run" "$out"
+    return "$rc"
+}
+
+need jq
+case "${1:-}" in
+submit) shift; submit "$@" ;;
+watch)
+    need gh
+    gh run watch "${2:?run-id}" -R "$WORKFLOWS_REPO" --exit-status --interval 15 ;;
+fetch)
+    need gh
+    run="${2:?run-id}"
+    dir="${XDG_CACHE_HOME:-$HOME/.cache}/hxci/run-$run"
+    [ "${3:-}" = --out ] && dir="${4:?DIR}"
+    fetch "$run" "$dir" ;;
+-h | --help | "") usage ;;
+*) die "不认识的子命令 $1" ;;
+esac
