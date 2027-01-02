@@ -1,0 +1,462 @@
+# 通用 C++ 构建, 任意符合 docs/generic-cpp-ci.md 布局约定的 CMake / Meson / xmake 仓库都能调用
+name: C++ 通用构建
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: "要构建的仓库 owner/name, 留空为调用方仓库"
+        type: string
+        default: ""
+      ref:
+        description: "分支, 标签或提交, 留空为触发事件的提交"
+        type: string
+        default: ""
+      patch:
+        description: "检出后应用的补丁, gzip 后 base64, 也接受纯 base64"
+        type: string
+        default: ""
+      patch_url:
+        description: "补丁地址, 与 patch 二选一"
+        type: string
+        default: ""
+      config:
+        description: "JSON 配置, 键同下面各输入, 由 cpp-deliver 传入仓库档案"
+        type: string
+        default: ""
+      source_dir:
+        description: "源码根目录, 相对仓库根, 默认 ."
+        type: string
+        default: ""
+      build_system:
+        description: "auto, cmake, meson 或 xmake"
+        type: string
+        default: ""
+      presets:
+        description: "CMake configure preset, 逗号分隔; 给了就按 preset 组矩阵, 忽略 build_types"
+        type: string
+        default: ""
+      os:
+        description: "runner 标签, 逗号分隔, 默认 ubuntu-24.04"
+        type: string
+        default: ""
+      compilers:
+        description: "gcc, clang, gcc-14, clang-18, msvc, appleclang, 逗号分隔"
+        type: string
+        default: ""
+      build_types:
+        description: "Release, Debug, RelWithDebInfo, 逗号分隔"
+        type: string
+        default: ""
+      cmake_args:
+        description: "额外 configure 参数"
+        type: string
+        default: ""
+      qt_version:
+        description: "装 Qt 的版本, 如 6.8.3, 留空不装"
+        type: string
+        default: ""
+      qt_modules:
+        description: "Qt 附加模块, 空格分隔"
+        type: string
+        default: ""
+      apt_packages:
+        description: "Linux 上额外 apt 包, 空格分隔"
+        type: string
+        default: ""
+      compiler_cache:
+        description: "ccache, sccache, sccache-gha 或 none"
+        type: string
+        default: ""
+      headless:
+        description: "测试的显示环境: offscreen, xvfb 或 none"
+        type: string
+        default: ""
+      test_shards:
+        description: "测试分片数, 大于 1 时构建树上传后分片并行跑 ctest"
+        type: string
+        default: ""
+      ctest_args:
+        description: "额外 ctest 参数"
+        type: string
+        default: ""
+      post_build:
+        description: "测试后运行的 bash, 可用 HXCI_BUILD_DIR, HXCI_ARTIFACTS_DIR, HXCI_DISPLAY"
+        type: string
+        default: ""
+      artifact_paths:
+        description: "额外上传的路径, 每行一个, 相对仓库根"
+        type: string
+        default: ""
+      hxci_ref:
+        description: "cpp-ci 脚本取自 HX-Workflows 的哪个 ref, 应与 uses 的 @ref 一致, 默认 main"
+        type: string
+        default: ""
+    secrets:
+      checkout_token:
+        description: "读私有仓库用的 token, 公开仓库不需要"
+        required: false
+    outputs:
+      conclusion:
+        description: "success 或 failure"
+        value: ${{ jobs.summary.outputs.conclusion }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cfg: ${{ steps.plan.outputs.cfg }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      test_matrix: ${{ steps.plan.outputs.test_matrix }}
+    steps:
+      - &checkout
+        name: 检出目标仓库
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.checkout_token || github.token }}
+          persist-credentials: false
+          submodules: recursive
+
+      - &patch
+        name: 应用补丁
+        if: inputs.patch != '' || inputs.patch_url != ''
+        env:
+          PATCH_B64: ${{ inputs.patch }}
+          PATCH_URL: ${{ inputs.patch_url }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/hxci.patch"
+          if [ -n "$PATCH_URL" ]; then
+            curl -fsSL --retry 3 -o "$p.raw" "$PATCH_URL"
+          else
+            printf '%s' "$PATCH_B64" | base64 -d > "$p.raw"
+          fi
+          if gzip -t "$p.raw" 2>/dev/null; then gzip -dc "$p.raw" > "$p"; else mv "$p.raw" "$p"; fi
+          git apply --stat "$p"
+          git apply --whitespace=nowarn "$p"
+
+      - &tool
+        name: 检出 hxci 脚本
+        uses: actions/checkout@v4
+        with:
+          repository: HengXin666/HX-Workflows
+          ref: ${{ inputs.hxci_ref || 'main' }}
+          path: .hxci/tool
+          sparse-checkout: cpp-ci
+          persist-credentials: false
+
+      - name: 生成配置与矩阵
+        id: plan
+        env:
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          TARGET_REPO: ${{ inputs.repository || github.repository }}
+        run: python3 .hxci/tool/cpp-ci/hxci/plan.py
+
+  build:
+    needs: plan
+    name: build ${{ matrix.leg }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.cfg).timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      HXCI_LEG: ${{ matrix.leg }}
+      HXCI_COMPILER: ${{ matrix.compiler }}
+      HXCI_VARIANT: ${{ matrix.variant }}
+      HXCI_SYSTEM: ${{ fromJSON(needs.plan.outputs.cfg).build_system }}
+      HXCI_SRC: ${{ fromJSON(needs.plan.outputs.cfg).source_dir }}
+      HXCI_CACHE: ${{ fromJSON(needs.plan.outputs.cfg).compiler_cache }}
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      CCACHE_DIR: ${{ github.workspace }}/.hxci/ccache
+      CCACHE_MAXSIZE: ${{ fromJSON(needs.plan.outputs.cfg).cache_max_size }}
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      SCCACHE_DIR: ${{ github.workspace }}/.hxci/ccache
+      SCCACHE_CACHE_SIZE: ${{ fromJSON(needs.plan.outputs.cfg).cache_max_size }}
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.hxci/cpm
+    steps:
+      - *checkout
+      - *patch
+      - *tool
+
+      - &cmake
+        name: CMake 与 Ninja
+        uses: lukka/get-cmake@latest
+
+      - &system
+        name: 系统依赖
+        env:
+          APT_PACKAGES: ${{ fromJSON(needs.plan.outputs.cfg).apt_packages }}
+          HEADLESS: ${{ fromJSON(needs.plan.outputs.cfg).headless }}
+          COMPILER_CACHE: ${{ fromJSON(needs.plan.outputs.cfg).compiler_cache }}
+        run: |
+          set -euo pipefail
+          pkgs="$APT_PACKAGES"; display=""
+          if [ "$HEADLESS" = xvfb ]; then
+            pkgs="$pkgs xvfb xauth"; display='xvfb-run -a -s "-screen 0 1600x1000x24"'
+          fi
+          if [ "$COMPILER_CACHE" = ccache ]; then
+            case "$RUNNER_OS" in
+              Linux) pkgs="$pkgs ccache" ;;
+              macOS) brew install ccache ;;
+              Windows) choco install ccache -y --no-progress ;;
+            esac
+          fi
+          if [ "$RUNNER_OS" = Linux ] && [ -n "${pkgs// /}" ]; then
+            sudo apt-get update -qq
+            # shellcheck disable=SC2086
+            sudo apt-get install -y --no-install-recommends $pkgs
+          fi
+          echo "HXCI_DISPLAY=$display" >> "$GITHUB_ENV"
+
+      - name: MSVC 环境
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - &qt
+        name: Qt
+        if: fromJSON(needs.plan.outputs.cfg).qt_version != ''
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ fromJSON(needs.plan.outputs.cfg).qt_version }}
+          modules: ${{ fromJSON(needs.plan.outputs.cfg).qt_modules }}
+          cache: true
+          cache-key-prefix: hxci-qt-${{ runner.os }}
+
+      - name: sccache
+        if: startsWith(fromJSON(needs.plan.outputs.cfg).compiler_cache, 'sccache')
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: 编译缓存启动器
+        run: |
+          set -euo pipefail
+          case "$HXCI_CACHE" in
+            ccache) launcher=ccache ;;
+            sccache) launcher=sccache ;;
+            sccache-gha) launcher=sccache; echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV" ;;
+            *) launcher="" ;;
+          esac
+          if [ -n "$launcher" ]; then
+            echo "CMAKE_C_COMPILER_LAUNCHER=$launcher" >> "$GITHUB_ENV"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=$launcher" >> "$GITHUB_ENV"
+            "$launcher" --zero-stats >/dev/null || true
+          fi
+          echo "HXCI_LAUNCHER=$launcher" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc 2>/dev/null || sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+
+      - name: 恢复编译缓存
+        id: ccache
+        if: fromJSON(needs.plan.outputs.cfg).compiler_cache == 'ccache' || fromJSON(needs.plan.outputs.cfg).compiler_cache == 'sccache'
+        uses: actions/cache/restore@v4
+        with:
+          path: .hxci/ccache
+          key: hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.leg }}-
+            hxci-cc-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ matrix.os }}-${{ matrix.compiler }}-
+
+      - name: CPM 源码缓存
+        if: fromJSON(needs.plan.outputs.cfg).deps.cpm
+        uses: actions/cache@v4
+        with:
+          path: .hxci/cpm
+          key: hxci-cpm-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
+          restore-keys: hxci-cpm-${{ fromJSON(needs.plan.outputs.cfg).repo_slug }}-
+
+      - name: vcpkg 二进制缓存
+        if: fromJSON(needs.plan.outputs.cfg).deps.vcpkg
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-bin
+          key: hxci-vcpkg-${{ matrix.os }}-${{ matrix.compiler }}-${{ hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json') }}
+          restore-keys: hxci-vcpkg-${{ matrix.os }}-${{ matrix.compiler }}-
+
+      - name: Conan 包缓存
+        if: fromJSON(needs.plan.outputs.cfg).deps.conan
+        uses: actions/cache@v4
+        with:
+          path: ~/.conan2/p
+          key: hxci-conan-${{ matrix.leg }}-${{ hashFiles('**/conanfile.txt', '**/conanfile.py') }}
+          restore-keys: hxci-conan-${{ matrix.leg }}-
+
+      - name: 依赖管理器
+        env:
+          DEPS: ${{ toJSON(fromJSON(needs.plan.outputs.cfg).deps) }}
+        run: |
+          set -euo pipefail
+          if [ "$(jq -r .vcpkg <<<"$DEPS")" = true ]; then
+            mkdir -p "$RUNNER_TEMP/vcpkg-bin"
+            {
+              echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT"
+              echo "VCPKG_BINARY_SOURCES=clear;files,$RUNNER_TEMP/vcpkg-bin,readwrite"
+              echo "CMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ "$(jq -r .conan <<<"$DEPS")" = true ]; then
+            pipx install conan
+            conan profile detect --force
+            conan install "$HXCI_SRC" --output-folder="$HXCI_SRC/build/conan-$HXCI_LEG" --build=missing \
+              -s build_type="$HXCI_VARIANT"
+            echo "CMAKE_TOOLCHAIN_FILE=$PWD/$HXCI_SRC/build/conan-$HXCI_LEG/conan_toolchain.cmake" >> "$GITHUB_ENV"
+          fi
+          case "$HXCI_SYSTEM" in
+            meson) pipx install meson ;;
+          esac
+
+      - name: xmake
+        if: fromJSON(needs.plan.outputs.cfg).build_system == 'xmake'
+        uses: xmake-io/github-action-setup-xmake@v1
+
+      - name: 配置, 构建, 测试
+        env:
+          PRESET_MODE: ${{ fromJSON(needs.plan.outputs.cfg).preset_mode }}
+          CMAKE_ARGS: ${{ fromJSON(needs.plan.outputs.cfg).cmake_args }}
+          CTEST_ARGS: ${{ fromJSON(needs.plan.outputs.cfg).ctest_args }}
+          HEADLESS: ${{ fromJSON(needs.plan.outputs.cfg).headless }}
+          SHARDS: ${{ fromJSON(needs.plan.outputs.cfg).test_shards }}
+        run: bash .hxci/tool/cpp-ci/hxci/build.sh all
+
+      - name: 构建后命令
+        if: fromJSON(needs.plan.outputs.cfg).post_build != ''
+        working-directory: ${{ fromJSON(needs.plan.outputs.cfg).source_dir }}
+        env:
+          POST_BUILD: ${{ fromJSON(needs.plan.outputs.cfg).post_build }}
+        run: |
+          set -euo pipefail
+          bash -euo pipefail -c "$POST_BUILD" 2>&1 | tee "$GITHUB_WORKSPACE/.hxci/logs/post-build.log"
+
+      - name: 打包构建树
+        if: fromJSON(needs.plan.outputs.cfg).test_shards > 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/tree"
+          tar -C / -czf "$RUNNER_TEMP/tree/tree.tgz" "${HXCI_BUILD_DIR#/}"
+          echo "$HXCI_BUILD_DIR" > "$RUNNER_TEMP/tree/path.txt"
+
+      - name: 上传构建树
+        if: fromJSON(needs.plan.outputs.cfg).test_shards > 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: hxci-tree-${{ matrix.leg }}
+          path: ${{ runner.temp }}/tree/
+          retention-days: 1
+
+      - name: 缓存统计
+        if: always() && env.HXCI_LAUNCHER != ''
+        run: |
+          { echo "### $HXCI_LEG 编译缓存"; echo '```'; "$HXCI_LAUNCHER" --show-stats || true; echo '```'; } \
+            | tee -a "$GITHUB_STEP_SUMMARY" > "$GITHUB_WORKSPACE/.hxci/logs/cache-stats.txt"
+
+      - name: 保存编译缓存
+        if: always() && steps.ccache.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .hxci/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hxci-logs-${{ matrix.leg }}
+          path: .hxci/logs/
+          if-no-files-found: ignore
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hxci-out-${{ matrix.leg }}
+          path: |
+            .hxci/artifacts/
+            ${{ fromJSON(needs.plan.outputs.cfg).artifact_paths }}
+          if-no-files-found: ignore
+
+  test:
+    needs: [plan, build]
+    if: fromJSON(needs.plan.outputs.cfg).test_shards > 1
+    name: test ${{ matrix.leg }} ${{ matrix.shard }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.cfg).timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.test_matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *patch
+      - *tool
+      - *cmake
+      - *system
+      - *qt
+
+      - name: 下载构建树
+        uses: actions/download-artifact@v4
+        with:
+          name: hxci-tree-${{ matrix.leg }}
+          path: ${{ runner.temp }}/tree
+
+      - name: 分片测试
+        env:
+          HXCI_SYSTEM: cmake
+          HXCI_LEG: ${{ matrix.leg }}
+          HXCI_SRC: ${{ fromJSON(needs.plan.outputs.cfg).source_dir }}
+          HEADLESS: ${{ fromJSON(needs.plan.outputs.cfg).headless }}
+          CTEST_ARGS: ${{ fromJSON(needs.plan.outputs.cfg).ctest_args }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ fromJSON(needs.plan.outputs.cfg).test_shards }}
+        run: |
+          set -euo pipefail
+          tar -C / -xzf "$RUNNER_TEMP/tree/tree.tgz"
+          HXCI_BUILD_DIR=$(cat "$RUNNER_TEMP/tree/path.txt")
+          export HXCI_BUILD_DIR
+          bash .hxci/tool/cpp-ci/hxci/build.sh test-shard "$SHARD" "$SHARDS"
+
+      - name: 上传分片日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hxci-logs-${{ matrix.leg }}-shard${{ matrix.shard }}
+          path: .hxci/logs/
+          if-no-files-found: ignore
+
+  summary:
+    needs: [plan, build, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      conclusion: ${{ steps.sum.outputs.conclusion }}
+    steps:
+      - name: 汇总
+        id: sum
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          ok=$(jq '[.plan.result, .build.result, (.test.result | select(. != "skipped"))] | all(. == "success")' <<<"$NEEDS")
+          conclusion=$([ "$ok" = true ] && echo success || echo failure)
+          mkdir -p out
+          jq --arg c "$conclusion" '{conclusion: $c, jobs: with_entries(.value |= .result)}' <<<"$NEEDS" > out/summary.json
+          echo "conclusion=$conclusion" >> "$GITHUB_OUTPUT"
+          { echo "### hxci: $conclusion"; echo '```json'; cat out/summary.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$conclusion" = success ]
+
+      - name: 上传汇总
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hxci-summary
+          path: out/summary.json

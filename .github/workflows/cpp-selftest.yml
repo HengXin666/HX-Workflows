@@ -1,0 +1,35 @@
+# cpp-build 自测: 改了 cpp-ci 或构建工作流时, 用 cpp-ci/selftest 跑一遍矩阵, preset 和测试分片
+name: C++ 通用构建自测
+
+on:
+  pull_request:
+    paths:
+      - cpp-ci/**
+      - .github/workflows/cpp-build.yml
+      - .github/workflows/cpp-selftest.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-selftest-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    uses: ./.github/workflows/cpp-build.yml
+    with:
+      source_dir: cpp-ci/selftest
+      compilers: gcc,clang
+      build_types: Debug,Release
+      test_shards: "2"
+      hxci_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  preset:
+    uses: ./.github/workflows/cpp-build.yml
+    with:
+      source_dir: cpp-ci/selftest
+      presets: debug
+      compiler_cache: sccache
+      hxci_ref: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -1,0 +1,95 @@
+# 投递入口: 把任意公开 C++ 仓库的一个 ref 或补丁交给 cpp-build 编译测试, 由 cpp-ci/bin/hxci submit 触发
+name: C++ 投递构建
+run-name: "deliver ${{ inputs.repo }}@${{ inputs.ref || 'HEAD' }} ${{ inputs.delivery_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "目标仓库 owner/name, 只接受公开仓库"
+        required: true
+        type: string
+      ref:
+        description: "分支, 标签或提交, 留空为默认分支"
+        required: false
+        type: string
+        default: ""
+      patch:
+        description: "补丁, gzip 后 base64; 全部输入合计不能超过 65535 字符"
+        required: false
+        type: string
+        default: ""
+      patch_url:
+        description: "补丁地址, 大补丁用这个"
+        required: false
+        type: string
+        default: ""
+      options:
+        description: "JSON, 覆盖仓库档案里的键, 如 {\"presets\": \"debug\"}"
+        required: false
+        type: string
+        default: "{}"
+      lane:
+        description: "并发车道, 同仓库同 ref 同车道的新投递会取消旧的; 留空则每次投递独立"
+        required: false
+        type: string
+        default: ""
+      delivery_id:
+        description: "投递编号, hxci submit 用它找回这次运行"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hxci-deliver-${{ inputs.repo }}-${{ inputs.ref }}-${{ inputs.lane || inputs.delivery_id || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      config: ${{ steps.cfg.outputs.config }}
+    steps:
+      - name: 检出档案
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: cpp-ci/profiles
+          persist-credentials: false
+
+      - name: 合并档案与选项
+        id: cfg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ inputs.repo }}
+          OPTIONS: ${{ inputs.options }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::repo 必须是 owner/name"; exit 1
+          fi
+          private=$(gh api "repos/$REPO" --jq .private 2>/dev/null || echo missing)
+          if [ "$private" != false ]; then
+            echo "::error::$REPO 不是公开仓库 ($private). 本仓库公开, 日志和产物谁都能看, 私有仓库请在自己的工作流里调用 cpp-build.yml"
+            exit 1
+          fi
+          profile="cpp-ci/profiles/$REPO.json"
+          [ -f "$profile" ] || profile=/dev/null
+          opts="${OPTIONS:-}"; [ -n "$opts" ] || opts='{}'
+          config=$( { cat "$profile"; echo; printf '%s' "$opts"; } | jq -cs 'add // {}')
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+          echo "档案: $profile, 合并后: $config" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: resolve
+    uses: ./.github/workflows/cpp-build.yml
+    with:
+      repository: ${{ inputs.repo }}
+      ref: ${{ inputs.ref }}
+      patch: ${{ inputs.patch }}
+      patch_url: ${{ inputs.patch_url }}
+      config: ${{ needs.resolve.outputs.config }}
+      hxci_ref: ${{ github.sha }}

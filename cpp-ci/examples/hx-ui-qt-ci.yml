@@ -1,0 +1,34 @@
+# 示例: 放到 HX-UI-Qt 的 .github/workflows/ci.yml, 替换原来的单任务构建
+# Qt 6.8 + CMake/Ninja, gcc 与 clang 两条腿, ctest 走 offscreen, gcc 腿在 Xvfb 下跑 gallery --screenshot-all 并上传截图
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: HengXin666/HX-Workflows/.github/workflows/cpp-build.yml@main
+    with:
+      hxci_ref: main
+      os: ubuntu-24.04
+      compilers: gcc,clang
+      build_types: Release
+      qt_version: "6.8.3"
+      headless: xvfb
+      apt_packages: >-
+        libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0
+        libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+        fonts-noto-cjk fonts-noto-core
+      post_build: |
+        [ "$HXCI_COMPILER" = gcc ] || exit 0
+        $HXCI_DISPLAY "$HXCI_BUILD_DIR/gallery/hxui-gallery" --screenshot-dir "$HXCI_ARTIFACTS_DIR/shots" --screenshot-all

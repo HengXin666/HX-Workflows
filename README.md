@@ -23,6 +23,7 @@
 | [TG 任务编排器](./tg/README.md) | 本地 Web 用蓝图编排 Telegram 执行流, 一键应用到 Actions | [tg-orchestrator](./.github/workflows/tg-orchestrator.yml) |
 | [Bilibili API](./bilibili-api/README.md) | B 站 OAuth 令牌每天自动刷新, 其他服务随时读取 | [token-refresh](./.github/workflows/bilibili-token-refresh.yml) |
 | [邮件组件](./emall/README.md) | 各流水线共用的 SMTP 发信与 HTML 报告 | - |
+| [通用 C++ 构建](./cpp-ci/README.md) | 名下 C++ 仓库 (CMake / Meson / xmake) 调用或投递一个 ref / 补丁, 在托管 runner 上矩阵编译测试, 编译缓存复用, 取回日志与产物 (探索中) | [cpp-build](./.github/workflows/cpp-build.yml) · [cpp-deliver](./.github/workflows/cpp-deliver.yml) |
 
 ## 失败告警
 
