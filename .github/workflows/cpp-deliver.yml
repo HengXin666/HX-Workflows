@@ -3,11 +3,6 @@ name: C++ 投递构建
 run-name: "deliver ${{ inputs.repo }}@${{ inputs.ref || 'HEAD' }} ${{ inputs.delivery_id }}"
 
 on:
-  # 临时: 探索分支上改 cpp-ci/try/deliver.json 就按它投递一次, 合入 main 前删掉
-  push:
-    branches: [explore/generic-cpp-ci]
-    paths:
-      - cpp-ci/try/**
   workflow_dispatch:
     inputs:
       repo:
@@ -58,15 +53,11 @@ jobs:
     timeout-minutes: 5
     outputs:
       config: ${{ steps.cfg.outputs.config }}
-      repo: ${{ steps.cfg.outputs.repo }}
-      ref: ${{ steps.cfg.outputs.ref }}
     steps:
       - name: 检出档案
         uses: actions/checkout@v4
         with:
-          sparse-checkout: |
-            cpp-ci/profiles
-            cpp-ci/try
+          sparse-checkout: cpp-ci/profiles
           persist-credentials: false
 
       - name: 合并档案与选项
@@ -74,14 +65,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ inputs.repo }}
-          REF: ${{ inputs.ref }}
           OPTIONS: ${{ inputs.options }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            try=cpp-ci/try/deliver.json
-            REPO=$(jq -r .repo "$try"); REF=$(jq -r '.ref // ""' "$try"); OPTIONS=$(jq -c '.options // {}' "$try")
-          fi
           if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
             echo "::error::repo 必须是 owner/name"; exit 1
           fi
@@ -94,15 +80,15 @@ jobs:
           [ -f "$profile" ] || profile=/dev/null
           opts="${OPTIONS:-}"; [ -n "$opts" ] || opts='{}'
           config=$( { cat "$profile"; echo; printf '%s' "$opts"; } | jq -cs 'add // {}')
-          { echo "config=$config"; echo "repo=$REPO"; echo "ref=$REF"; } >> "$GITHUB_OUTPUT"
+          echo "config=$config" >> "$GITHUB_OUTPUT"
           echo "档案: $profile, 合并后: $config" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: resolve
     uses: ./.github/workflows/cpp-build.yml
     with:
-      repository: ${{ needs.resolve.outputs.repo }}
-      ref: ${{ needs.resolve.outputs.ref }}
+      repository: ${{ inputs.repo }}
+      ref: ${{ inputs.ref }}
       patch: ${{ inputs.patch }}
       patch_url: ${{ inputs.patch_url }}
       config: ${{ needs.resolve.outputs.config }}
