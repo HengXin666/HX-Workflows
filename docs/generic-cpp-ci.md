@@ -7,7 +7,7 @@
 
 ![架构](./generic-cpp-ci.svg)
 
-状态: 探索原型, 只在分支 `explore/generic-cpp-ci` 本地提交, 没有在 GitHub 上跑过
+状态: 探索原型, 在分支 `explore/generic-cpp-ci` 上, 未进 main. 2027-01-02 在 GitHub 上跑通自测矩阵和 HX-UI-Qt 试投递 (临时推送触发, 已撤掉), 实测见 "实测" 一节; 进 main 之前 `workflow_dispatch` 不可用, 所以 `hxci submit` 要等合入
 
 ## 文件
 
@@ -123,6 +123,20 @@
 | 私有仓库 2 vCPU | 编译阶段约慢一倍 |
 
 加腿不加总时长 (并行), 但公开仓库按账号同时最多 20 个任务 (Free), macOS 最多 5 个
+
+## 实测
+
+2027-01-02, 公开仓库 ubuntu-24.04 托管 runner (4 vCPU), HX-UI-Qt main (33463f8), gcc Release, 含 33 个 ctest 和 84 张 gallery 截图
+
+| 运行 | 缓存状态 | 整次运行 | 构建任务 | 配置+构建+测试 | Qt | 截图 | ccache 命中 |
+|---|---|---|---|---|---|---|---|
+| [53272320501](https://github.com/HengXin666/HX-Workflows/actions/runs/53272320501) | 编译缓存冷, Qt 缓存热 | 5 分 54 秒 | 301 秒 | 198 秒 | 24 秒 | 54 秒 | 0 / 229 |
+| [53273071033](https://github.com/HengXin666/HX-Workflows/actions/runs/53273071033) | 都热, 源码未变 | 3 分 2 秒 | 151 秒 | 35 秒 | 29 秒 | 55 秒 | 224 / 229 (97.8%) |
+
+- 对照: HX-UI-Qt 自己的 ci.yml 不带编译缓存, 近几次 4 到 7 分钟; 主人本机 -j12 完整构建加 ctest 约 6 分钟
+- 热运行里截图 (xvfb 下渲染 84 张) 成了最大的一块, 其次是 Qt 和 apt; 改动少量文件时编译部分接近热运行
+- Qt 缓存 key 含 runner 内核版本, 首次成功运行后才存 (失败的运行不存), 缓存热时约 25 秒, 冷时约 50 秒
+- 自测 (3 个源文件) 冷热都约 2 分钟, 全是 runner 开销; 热运行每条腿 3 / 3 命中
 
 ## 计费
 
